@@ -192,7 +192,9 @@ def test_code_version_unknown(monkeypatch, boom):
     ("2025-01-01T00:00:00Z", "old"), ("2026-11-19T21:07:59Z", "old"), ("2026-11-19T21:08:00Z", "crux_v1"),
     ("2026-11-20T16:46:59+00:00", "crux_v1"), ("2026-11-20T16:47:00Z", "crux_conf_v1"),
     ("2026-11-21T14:05:00Z", "judge_ab"), ("2026-11-22T13:01:59Z", "judge_ab"),
-    ("2026-11-22T13:02:00Z", "judge_fix"), ("2027-06-01T00:00:00Z", "judge_fix"),
+    ("2026-11-22T13:02:00Z", "judge_fix"), ("2026-11-29T19:00:59Z", "judge_fix"),
+    ("2026-11-29T19:01:00Z", "scout_quick"),
+    ("2027-06-01T00:00:00Z", "scout_quick"),
     ("2026-11-22T13:02:00", "judge_fix"),
 ])
 def test_era_for_ts(ts, era):
