@@ -19,15 +19,13 @@ from typing import Any, Callable
 
 from config.trading_constants import (
     BRAVE_QUERY_WORKERS,
-    EVIDENCE_STALE_DAYS,
     GEMINI_QUERY_WORKERS,
     JUDGE_MODEL_ARM_SALT,
-    SHADOW_RATE,
     SONNET_ARM_WEB_EFFORT,
     SONNET_ARM_WEB_MAX_USES,
 )
-from orchestrator import brave_search, config, firecrawl_search
-from orchestrator.aiq_bundle import fetch_research_bundle_cached, normalize_query
+from orchestrator import brave_search, config, firecrawl_search, knobs
+from orchestrator.aiq_bundle import directive_salt, fetch_research_bundle_cached, normalize_query
 from orchestrator.config import MAX_FORMAT_RETRIES, RESEARCH_DATA_MAX_CHARS
 from orchestrator.util import truncate_lines
 from orchestrator.web_filter import _URL_RE, NOT_FOUND, filter_rows, normalize_url
@@ -81,7 +79,7 @@ def is_shadow(market_id: str) -> bool:
     Uses a salted hash prefix, so it is independent of the :func:`ab_arm` parity byte.
     """
     digest = hashlib.sha256(("shadow:" + str(market_id)).encode("utf-8")).hexdigest()
-    return int(digest[:8], 16) / 2**32 < SHADOW_RATE
+    return int(digest[:8], 16) / 2**32 < knobs.get("shadow_rate")
 
 
 JUDGE_MODEL_DEEPSEEK = "deepseek"
@@ -101,10 +99,36 @@ def judge_model_arm(market_id: str) -> str:
         return JUDGE_MODEL_PRIMARY
     digest = hashlib.sha256((JUDGE_MODEL_ARM_SALT + ":" + str(market_id)).encode("utf-8")).hexdigest()
     u = int(digest[:8], 16) / 2**32
-    alt = config.judge_model_alt_share()
+    alt = float(knobs.get("judge_share_deepseek"))
     if u < alt:
-        return JUDGE_MODEL_DEEPSEEK
-    return JUDGE_MODEL_SONNET if u < alt + config.judge_model_sonnet_share() else JUDGE_MODEL_PRIMARY
+        return JUDGE_MODEL_DEEPSEEK if _arm_key_present(config.judge_model_alt()) else JUDGE_MODEL_PRIMARY
+    if u < alt + float(knobs.get("judge_share_sonnet")):
+        return JUDGE_MODEL_SONNET if _arm_key_present(config.judge_model_sonnet()) else JUDGE_MODEL_PRIMARY
+    return JUDGE_MODEL_PRIMARY
+
+
+_WARNED_ARM_KEYS: set[str] = set()
+
+
+def _arm_key_present(spec_raw: str) -> bool:
+    """False (WARNING once per process and key) when the arm's provider key is missing.
+
+    A directive can raise a share above its startup value; the startup check only covers env shares, so the
+    key is checked again here and the market falls back to ``primary``.
+    """
+    from orchestrator.llm.base import LLMError  # noqa: PLC0415
+    from orchestrator.llm.registry import PROVIDERS  # noqa: PLC0415
+    from orchestrator.llm.routing import parse_model_spec  # noqa: PLC0415
+
+    provider = parse_model_spec(spec_raw).provider
+    try:
+        PROVIDERS[provider].check_key()
+    except LLMError as exc:
+        if provider not in _WARNED_ARM_KEYS:
+            _WARNED_ARM_KEYS.add(provider)
+            log.warning("[JUDGE-ARM] %s; markets of the %s arm use the primary judge instead", exc, spec_raw)
+        return False
+    return True
 
 
 def intended_source(market_id: str) -> str:
@@ -412,7 +436,8 @@ def _fetch_web_rows_once(
 
     direct_runner.reset_last_call()  # a stale value from an earlier call must never be read
     rows = _agent_rows(
-        runner, "web_searcher", {"market_id": market_id, "queries": list(queries), "today": today},
+        runner, "web_searcher",
+        {"market_id": market_id, "queries": list(queries), "today": today, "agent_directive": None},
         market_id, queries,
     )
     # last_model() is None when no real provider call happened (stub / injected runner): nothing to verify.
@@ -482,6 +507,7 @@ def _pages_one(
         "market_id": market_id,
         "query": query,
         "today": today,
+        "agent_directive": None,
         "pages": [{"url": p.url, "title": p.title, "page_age": p.page_age, "text": p.text} for p in pages],
     }
     (row,) = _agent_rows(runner, "web_extractor", payload, market_id, [query])
@@ -597,7 +623,7 @@ def line_url(line: str) -> str | None:
 def _label(n: int, age: int | None, quality: str | None, unverified: bool) -> str:
     """``[E<n> | <age>d | STALE | <quality> | unverified]``; the tags after the age appear only with a quality tag."""
     parts = [f"E{n}", "undated" if age is None else f"{age}d"]
-    if age is not None and age > EVIDENCE_STALE_DAYS:
+    if age is not None and age > knobs.get("evidence_stale_days"):
         parts.append("STALE")
     if quality is not None:
         parts.append(quality)
@@ -613,7 +639,7 @@ def label_bundle(
 
     Rendering only: stored bundles are never mutated. Ids run across the whole bundle. The age is days between
     ``today`` and the line's trailing ``| YYYY-MM-DD`` field; lines with no such date (all A-IQ prose) are
-    ``undated``. Age above ``EVIDENCE_STALE_DAYS`` adds ``STALE``. Error rows and empty/NOT_FOUND/marker lines
+    ``undated``. Age above the ``evidence_stale_days`` knob adds ``STALE``. Error rows and empty/NOT_FOUND/marker lines
     are left unlabelled. With ``quality=True`` each label also carries the source-quality tag of the line's URL
     (``unknown`` with no URL) and ``unverified`` unless the audit verified that line (row key ``verified``: line indexes).
     With ``only_ids`` (E-ids such as ``"E7"``) the ids are still assigned over the whole bundle, but evidence lines
@@ -675,7 +701,7 @@ def label_lines(bundle: list[dict[str, Any]], today: str) -> list[dict[str, Any]
             out.append({
                 "id": f"E{n}", "row": ri, "line": li, "crux_id": row.get("crux_id"), "role": row.get("role"),
                 "text": line, "url": normalize_url(m.group(0)) if m else None, "age_days": age,
-                "stale": age is not None and age > EVIDENCE_STALE_DAYS,
+                "stale": age is not None and age > knobs.get("evidence_stale_days"),
                 "quality": quality_for(m.group(0)) if m else "unknown",
             })
     return out
@@ -689,9 +715,14 @@ def fetch_web_bundle(
     today: str,
     locale: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
+    """Web evidence through the 24h cache; a ``web_search`` trial directive gets its own cache entries."""
+    from orchestrator.directives import agent_directive_for  # noqa: PLC0415
+
+    web_directive = agent_directive_for("web_search", market_id, vault.read_directives())[0]
     return fetch_research_bundle_cached(
         queries,
         web_cache_path(vault),
+        key_salt=directive_salt(web_directive),
         fetch=lambda qs: (
             fetch_web_rows(runner, market_id, qs, today, locale) if locale
             else fetch_web_rows(runner, market_id, qs, today)

@@ -222,7 +222,8 @@ def test_old_row_count_meta_does_not_trigger(vault):
     n = DEFAULT_OVERSEER_MIN_NEW_RESOLVED
     add_resolutions(vault, n + 5)
     add_resolutions(vault, n + 5)  # 2(n+5) rows, n+5 markets
-    vault.patch_directives_frontmatter({"last_overseer_ledger_count": 2 * (n + 5), "last_overseer_at": "2020-01-01T00:00:00+00:00"})
+    from datetime import datetime, timedelta, timezone  # 2 days ago: past the 24h gap, inside the weekly one
+    vault.patch_directives_frontmatter({"last_overseer_ledger_count": 2 * (n + 5), "last_overseer_at": (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()})
     run = Overseer()
     phases.phase6_macro_learning_loop(vault, runner=run)
     assert run.payloads == []

@@ -7,6 +7,7 @@ input_schema:
   market_id: string
   queries: list[str]
   today: string
+  agent_directive: "string | null"
 output_schema:
   market_id: string
   results: list[dict]

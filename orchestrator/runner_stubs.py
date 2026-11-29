@@ -209,13 +209,23 @@ def _post_mortem_stub(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _overseer_investigator_stub(payload: dict[str, Any]) -> dict[str, Any]:
+    # Nothing to look at, no notebook edits.
+    return {"investigate": [], "stats_sections": [], "notebook_updates": [], "error": None}
+
+
 def _overseer_stub(payload: dict[str, Any]) -> dict[str, Any]:
-    # No change: empty filters and null text sections keep the current directives.
+    # No change: empty filters, no sections, no trial decisions; null text sections keep the current directives.
     return {
         "filters": {},
         "research_protocol": None,
         "risk_constraints": None,
         "output_requirements": None,
+        "agent_sections": {},
+        "trial_decisions": [],
+        "hypothesis_ids": [],
+        "notebook_updates": [],
+        "proposal": {},
         "rationale": "stub: no changes recommended",
         "error": None,
     }
@@ -232,5 +242,6 @@ STUB_RESPONSES: dict[str, StubBuilder] = {
     "web_extractor": _web_extractor_stub,
     "deep_researcher": _deep_researcher_stub,
     "post_mortem_analyst": _post_mortem_stub,
+    "overseer_investigator": _overseer_investigator_stub,
     "overseer": _overseer_stub,
 }

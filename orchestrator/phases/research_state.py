@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from obsidian_utils import ObsidianManager
-from config.trading_constants import RESEARCH_MIN_TTL_HOURS, RESEARCH_REFRESH_PRICE_MOVE
+from orchestrator import knobs
 from orchestrator import gate
 from orchestrator.phases.common import (
     _as_float,
@@ -21,7 +21,7 @@ from orchestrator.state import is_error_free_active
 def research_ttl_hours(days_to_resolution: float | None) -> float:
     """Refresh TTL: ``max(48h, days_to_resolution * 24h / 10)``."""
     days = days_to_resolution if days_to_resolution is not None else 0.0
-    return max(RESEARCH_MIN_TTL_HOURS, float(days) * 24.0 / 10.0)
+    return max(float(knobs.get("research_min_ttl_hours")), float(days) * 24.0 / 10.0)
 
 
 def _days_left(fm: dict[str, Any], now: datetime) -> float | None:
@@ -47,11 +47,11 @@ def _attempt_cooldown_active(state: Any, q: float | None, now: datetime) -> bool
     at = gate._parse_ts(state.get("at"))
     if at is None:
         return False
-    ttl = _as_float(state.get("ttl_hours")) or RESEARCH_MIN_TTL_HOURS
+    ttl = _as_float(state.get("ttl_hours")) or float(knobs.get("research_min_ttl_hours"))
     if now - at >= timedelta(hours=ttl):
         return False
     state_q = _as_float(state.get("q"))
-    if q is not None and state_q is not None and abs(q - state_q) > RESEARCH_REFRESH_PRICE_MOVE:
+    if q is not None and state_q is not None and abs(q - state_q) > knobs.get("research_refresh_price_move"):
         return False
     return True
 
@@ -74,7 +74,7 @@ def _refresh_reason(
     moved = (
         q is not None
         and q_then is not None
-        and abs(q - q_then) > RESEARCH_REFRESH_PRICE_MOVE
+        and abs(q - q_then) > knobs.get("research_refresh_price_move")
     )
     path = vault.active_research_path(market_id)
     try:

@@ -124,11 +124,14 @@ def test_spawn_agent_overseer_accepts_valid_payload():
     out = spawn_agent(
         "overseer",
         {
+            "digest": {},
+            "notebook": {},
+            "details": {"slices": [], "stats_sections": {}, "warnings": []},
             "post_mortems": [{"market_id": "m1", "content": "post-mortem body"}],
             "current_directives": _OVERSEER_DIRECTIVES,
-            "stats_md": "",
             "resolved_by_kind": {},
             "failure_class_counts": {},
+            "candidate_failure_tags": {},
             "bounds": [],
         },
     )
@@ -158,16 +161,15 @@ def test_spawn_agent_overseer_rejects_evaluator_shape(monkeypatch):
         spawn_agent(
             "overseer",
             {
+                "digest": {},
+                "notebook": {},
+                "details": {},
                 "post_mortems": [],
                 "current_directives": _OVERSEER_DIRECTIVES,
-                "stats_md": "",
                 "resolved_by_kind": {},
                 "failure_class_counts": {},
+                "candidate_failure_tags": {},
                 "bounds": [],
-            "stats_md": "",
-            "resolved_by_kind": {},
-            "failure_class_counts": {},
-            "bounds": [],
             },
         )
     msg = str(exc_info.value)
@@ -203,6 +205,7 @@ def test_build_live_prompt_lists_briefer_schema_keys():
             "today": "2026-10-22",
         "depth": "full",
         "scout": None,
+        "agent_directive": None,
         },
     )
     assert "cruxes" in prompt
@@ -250,6 +253,7 @@ def test_spawn_agent_briefer_rejects_evaluator_shape(monkeypatch):
                 "today": "2026-10-22",
             "depth": "full",
             "scout": None,
+            "agent_directive": None,
             },
         )
     msg = str(exc_info.value)
@@ -269,6 +273,7 @@ def test_spawn_agent_briefer_accepts_valid_payload():
             "today": "2026-10-22",
         "depth": "full",
         "scout": None,
+        "agent_directive": None,
         },
     )
     assert out["market_id"] == "0xabc"

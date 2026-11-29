@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import textwrap
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -309,11 +310,85 @@ def parse_directive(text: str) -> tuple[dict[str, str], str]:
     return meta, body.strip()
 
 
+def _sections(body: str) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    cur = None
+    for line in body.splitlines():
+        if line.startswith("## "):
+            cur = line[3:].strip()
+            out[cur] = []
+        elif cur is not None:
+            out[cur].append(line)
+    return out
+
+
+def _wrap(prefix: str, text: str, width: int = 110) -> list[str]:
+    """Words wrapped into whole lines, so a later cut only ever drops full lines."""
+    lines = textwrap.wrap(" ".join(text.split()), width=width) or [""]
+    return [prefix + lines[0]] + lines[1:]
+
+
 def render_directive(text: str) -> str:
+    """Discord message for a proposal: What, Why, Expected effect, one line per hypothesis (numbers computed by
+    code), the changes, and a footer.
+
+    The change lines (knobs, sections, trial decisions) are ALWAYS kept, so the owner never votes on changes he did
+    not see. Over the limit, content goes in this order: Why, the long form of each numbers line (statement and
+    wording, leaving ``effect [CI] | n= events= runs=``), Expected effect, the numbers, What. If the changes alone
+    are still too long, each section line is cut to one line and the message points to the full proposal file.
+    Whole lines only: a number is never cut in the middle.
+    """
     meta, body = parse_directive(text)
     exp = _fmt_expiry(meta.get("expires_at")) or f"expires {_s(meta.get('expires_at'))}"
-    head = f"**Proposed strategy change** (ref {_s(meta.get('proposal_id'))}) · {exp}\n"
-    return _clip(head + body + "\n**Approve this change? Tap Yes or No**")
+    head = f"**Proposed strategy change** (ref {_s(meta.get('proposal_id'))}) · {exp}"
+    secs = _sections(body)
+    footer = ["Ask me about this proposal.", "**Approve this change? Tap Yes or No**"]
+    if "What" not in secs:  # older proposal layout
+        return _clip(head + "\n" + body + "\n**Approve this change? Tap Yes or No**")
+
+    def para(name: str) -> str:
+        return " ".join(l.strip() for l in secs.get(name, []) if l.strip())
+
+    numbers = [l.split("compact:", 1)[1].strip() for l in secs.get("Numbers from the data (computed by code)", [])
+               if "compact:" in l]
+    changes = [l.rstrip() for l in secs.get("Changes", []) if l.startswith("- ")]
+    full_name = f"{_s(meta.get('proposal_id'))}.md"
+
+    def short_number(n: str) -> str:  # "h1 statement | effect +x [lo, hi] (what it means) | n= events= runs="
+        parts = [x.strip() for x in n.split(" | ")]
+        if len(parts) < 3:
+            return n
+        return " | ".join([parts[0].split(" ", 1)[0], re.sub(r"\s*\(.*\)$", "", parts[1])] + parts[2:])
+
+    state = {"why": True, "expected": True, "numbers": "long", "what": True, "changes": "full"}
+
+    def build() -> str:
+        lines = [head, ""]
+        if state["what"]:
+            lines += ["**What**"] + _wrap("", para("What")) + [""]
+        if state["why"] and para("Why"):
+            lines += ["**Why**"] + _wrap("", para("Why")) + [""]
+        if state["expected"] and para("Expected effect"):
+            lines += ["**Expected effect**"] + _wrap("", para("Expected effect")) + [""]
+        if state["numbers"] and numbers:
+            nums = numbers if state["numbers"] == "long" else [short_number(n) for n in numbers]
+            lines += ["**Numbers from the data (computed by code)**"] + ["- " + n for n in nums] + [""]
+        if changes:
+            ch = changes if state["changes"] == "full" else [
+                c if re.match(r"- \w+: ", c) and "Section for" not in c else (c[:120].rstrip() + ("..." if len(c) > 120 else ""))
+                for c in changes]
+            lines += ["**Changes**"] + ch + [""]
+        if state["changes"] != "full" or not (state["why"] and state["expected"] and state["numbers"] == "long"
+                                               and state["what"]):
+            lines += [f"Full proposal: {full_name}"]
+        return "\n".join(lines + footer)
+
+    for key, value in (("why", False), ("numbers", "short"), ("expected", False), ("numbers", ""),
+                       ("changes", "short"), ("what", False)):
+        if len(build()) <= MAX_MSG:
+            break
+        state[key] = value
+    return build()
 
 
 def load_posted(outbox: Path) -> set[str]:
@@ -375,11 +450,36 @@ def qa_system_prompt(agents_md: Path | None = None) -> str:
     return _FALLBACK_QA_PROMPT
 
 
+def _proposal_context(vault: Any, question: str) -> list[str]:
+    """The open proposal file and the notebook entries it cites, when the question names a proposal."""
+    if not re.search(r"proposal|directive-v\d+", question, re.I):
+        return []
+    parts: list[str] = []
+    try:
+        outbox = notify.outbox_dir(vault)
+        files = sorted(outbox.glob("directive-v*.md"), key=lambda p: p.stat().st_mtime)
+        named = [n.lower() for n in re.findall(r"directive-v\d+(?:-[A-Za-z0-9]+)*", question, re.I)]
+        if named:
+            files = [p for p in files if any(p.stem == n or p.stem.startswith(n + "-") for n in named)] or files
+        if not files:
+            return []
+        path = files[-1]
+        parts.append(f"## open proposal {path.stem}\n" + path.read_text(encoding="utf-8"))
+        pending = notify.read_json(outbox / "_pending" / f"{path.stem}.json") or {}
+        ids = set(pending.get("hypothesis_ids") or [])
+        entries = [h.model_dump_json() for h in vault.read_notebook().hypotheses if h.id in ids]
+        if entries:
+            parts.append("## notebook entries cited by the proposal\n" + "\n".join(entries))
+    except Exception:  # noqa: BLE001 - Q&A never fails on this
+        log.warning("qa: proposal context unreadable")
+    return parts
+
+
 def build_qa_context(vault: Any, question: str, max_chars: int = QA_MAX_CONTEXT_CHARS) -> str:
     """stats.md + last ledger rows + research notes for market ids named in ``question``; size-capped."""
     from orchestrator import ledger
 
-    parts: list[str] = []
+    parts: list[str] = _proposal_context(vault, question)
     try:
         stats_path = vault._dirs["system"] / "stats.md"
         if stats_path.exists():

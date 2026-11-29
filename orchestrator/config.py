@@ -113,6 +113,23 @@ def full_research_budget() -> int:
     return _int_env(FULL_RESEARCH_BUDGET_ENV, DEFAULT_FULL_RESEARCH_BUDGET)
 
 
+MONTHLY_COST_CAP_ENV = "PMBOT_MONTHLY_COST_CAP_USD"
+
+
+def monthly_cost_cap_usd() -> float | None:
+    """Owner's monthly LLM spend cap in USD (unset = None). Non-numeric, non-finite or <= 0 raises."""
+    raw = os.environ.get(MONTHLY_COST_CAP_ENV, "").strip()
+    if not raw:
+        return None
+    try:
+        cap = float(raw)
+    except ValueError:
+        raise ValueError(f"Invalid {MONTHLY_COST_CAP_ENV}={raw!r}; expected a positive number") from None
+    if not (cap > 0 and cap != float("inf")):
+        raise ValueError(f"Invalid {MONTHLY_COST_CAP_ENV}={raw!r}; expected a positive number")
+    return cap
+
+
 def research_workers() -> int:
     """Concurrent FULL-stage markets per tick (default 3)."""
     return max(1, _int_env(RESEARCH_WORKERS_ENV, DEFAULT_RESEARCH_WORKERS))
@@ -385,6 +402,8 @@ __all__ = [
     "web_backend",
     "RESEARCH_WORKERS_ENV",
     "RESEARCH_TICK_BUDGET_ENV",
+    "MONTHLY_COST_CAP_ENV",
+    "monthly_cost_cap_usd",
     "research_workers",
     "research_tick_budget_sec",
     "MAX_FORMAT_RETRIES",

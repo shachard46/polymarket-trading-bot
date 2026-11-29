@@ -44,7 +44,7 @@ def offer_ttl_sec() -> int:
 
 
 def approve_directives_enabled() -> bool:
-    return os.environ.get("CONCIERGE_APPROVE_DIRECTIVES", "0").strip().lower() in ("1", "true", "yes", "on")
+    return os.environ.get("CONCIERGE_APPROVE_DIRECTIVES", "1").strip().lower() in ("1", "true", "yes", "on")
 
 
 def directive_ttl_sec() -> int:

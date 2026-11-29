@@ -10,6 +10,7 @@ input_schema:
   today: string
   assess_only: boolean
   cruxes: list[dict]
+  agent_directive: "string | null"
 output_schema:
   market_id: string
   assessments: list[dict]

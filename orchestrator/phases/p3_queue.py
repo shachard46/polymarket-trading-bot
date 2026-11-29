@@ -13,14 +13,14 @@ from typing import Any, Callable
 from obsidian_utils import ObsidianManager
 from config.trading_constants import (
     MAX_FULL_PER_COUNTRY_PER_TICK,
+    MAX_ORDER_USD,
     MAX_FULL_PER_EVENT_PER_TICK,
     SHADOW_MAX_PER_TICK,
     TRIAGE_SHADOW_MAX_PER_TICK,
 )
-from orchestrator import evidence, gate, judge_model, scraper
+from orchestrator import cost_cap, evidence, gate, judge_model, knobs, scraper
+from orchestrator.categories import normalize_category
 from orchestrator.config import (
-    full_research_budget,
-    quick_research_budget,
     research_tick_budget_sec,
     research_workers,
     top_qualitative_markets,
@@ -37,6 +37,7 @@ from orchestrator.phases.common import (
     _write_filter_state,
     log,
 )
+from orchestrator.phases.p3_research import potential_max_stake_usd
 from orchestrator.phases.p3_quick import _quick_stage, _triage_shadow_payload, _triage_shadow_quick
 from orchestrator.phases.research_state import (
     _attempt_cooldown_active,
@@ -45,12 +46,54 @@ from orchestrator.phases.research_state import (
 )
 from orchestrator.runner import AgentRunner, prefetch_runner, spawn_agent
 from orchestrator.scraper import market_data_pricing_error
+from orchestrator.util import parse_ts
 from orchestrator.state import InfraUnavailable, is_inactive, market_quarantine
 
 _SKIP_OUTCOMES = frozenset({
     "no_divergence", "sample_disagreement", "probable_misread", "no_evidence", "compound_inconsistent",
-    "thin_evidence_disagreement",
+    "thin_evidence_disagreement", "extreme_disagreement",
 })
+
+
+def _clip01(x: float) -> float:
+    return max(0.0, min(1.0, x))
+
+
+def _record_group(record: dict[str, Any]) -> str:
+    md = record.get("market_data") if isinstance(record.get("market_data"), dict) else {}
+    group = record.get("category_group") or md.get("category_group")
+    if group:
+        return str(group)
+    triage = record.get("triage") if isinstance(record.get("triage"), dict) else {}
+    return normalize_category(triage.get("category") or record.get("category") or md.get("category"))
+
+
+def priority_score(row: dict[str, Any], k: dict[str, Any], now: datetime | None = None) -> float:
+    """Queue priority (higher first): category weight * (w_soon*soon + w_quiet*quiet + w_size*size), all in [0, 1]."""
+    now = now or datetime.now(timezone.utc)
+    md = row.get("market_data") if isinstance(row.get("market_data"), dict) else {}
+    end = parse_ts(row.get("end_date")) if row.get("end_date") else None
+    soon = 0.0
+    if end is not None:
+        days = (end - now).total_seconds() / 86400.0
+        soon = _clip01(1.0 - days / float(k["max_days_to_resolution"]))
+    quiet = _clip01(_as_float(row.get("confidence_multiplier")) or 0.0)
+    size = _clip01(potential_max_stake_usd(md) / MAX_ORDER_USD)
+    base = k["queue_weight_soon"] * soon + k["queue_weight_quiet"] * quiet + k["queue_weight_size"] * size
+    group = _record_group(row)
+    weight = k.get(f"category_weight_{group}", k.get("category_weight_other", 1.0))
+    return round(float(weight) * base, 9)
+
+
+def queue_sort_key(
+    candidate: Phase3Candidate, k: dict[str, Any], now: datetime | None = None
+) -> tuple[bool, float, str, float, str]:
+    """Missing end_date last, then priority desc, then end_date, gate score (the old order), market id."""
+    ev = candidate.filter_record
+    end = ev.get("end_date")
+    end = str(end) if end else ""
+    cm = _as_float(ev.get("confidence_multiplier")) or 0.0
+    return (not end, -priority_score(ev, k, now), end, -cm, candidate.market_id)
 
 
 def _qualitative_rank_key(candidate: Phase3Candidate) -> tuple[bool, str, float, str]:
@@ -117,7 +160,8 @@ def build_phase3_queue(
         "[PHASE 3 queue] candidates=%d skip_fresh=%d skip_cooldown=%d skip_open_bet=%d",
         len(candidates), skipped["fresh"], skipped["cooldown"], skipped["open_bet"],
     )
-    candidates.sort(key=_qualitative_rank_key)
+    k = knobs.snapshot()
+    candidates.sort(key=lambda c: queue_sort_key(c, k, now))
     cap = top_qualitative_markets()
     if len(candidates) > cap:
         log.info(
@@ -334,7 +378,7 @@ def phase3_qualitative_pipeline(
 
     now = datetime.now(timezone.utc)
     today = today_date()
-    quick_left = quick_research_budget()
+    quick_left = cost_cap.effective_budget("quick", vault, now)
     to_full: list[_Job] = []
     shadow_jobs: list[_Job] = []
     quick_counts: Counter[str] = Counter()
@@ -408,7 +452,7 @@ def phase3_qualitative_pipeline(
     to_full, capped = _apply_concentration_caps(to_full)
     if capped:
         log.info("[PHASE 3] concentration caps: %d FULL deferred to the next tick", len(capped))
-    selected = to_full[: full_research_budget()]
+    selected = to_full[: cost_cap.effective_budget("full", vault, now)]
     if len(to_full) > len(selected):
         log.info(
             "[PHASE 3] FULL budget: %d escalated, %d deferred to the next tick",

@@ -11,7 +11,7 @@ from config.trading_constants import QUICK_STAGE, RESEARCH_MAX_QUICK_WIDTH
 from orchestrator import evidence, judge_model, scraper
 from orchestrator.agent_outputs import DeepResearcherNeedsMore
 from orchestrator.config import FORCED_SYNTHESIS_OVERRIDE
-from orchestrator.directives import extract_filter_directives
+from orchestrator.directives import extract_filter_directives, trial_arms
 from orchestrator.phases.agent_call import check_complete, invoke_deep_researcher
 from orchestrator.phases.common import log, _dr_payload, _ledger_market_fields, _ledger_safe
 from orchestrator.phases.p3_research import quick_scout
@@ -60,6 +60,9 @@ def _log_quick(market_id: str, out: Any, q: float | None, result: str, ev: int =
     )
 
 
+QUICK_TRIAL_AGENTS = ("web_search",)  # agent sections that reach the quick stage (the judge section is null in quick)
+
+
 def _quick_stage(
     vault: ObsidianManager,
     runner: AgentRunner,
@@ -81,6 +84,9 @@ def _quick_stage(
     values: dict[str, Any] = {
         "q": q, "evidence_source": scouted["source"], "quick_stage": QUICK_STAGE, "quick_evidence_rows": n_ev,
     }
+    arms = trial_arms(market_id, directives, QUICK_TRIAL_AGENTS)  # sections that reach the quick pull (web only)
+    if arms:
+        values["agent_arms"] = arms
     if scouted["scout"] is None:
         values["pipeline_flags"] = ["quick_no_evidence"]
         _record_attempt(vault, row, "quick", "escalate", **values)

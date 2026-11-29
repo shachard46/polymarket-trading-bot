@@ -13,7 +13,8 @@ from obsidian_utils import ObsidianManager
 from orchestrator import compound as compound_mod
 from orchestrator.confidence import compute_confidence
 from orchestrator import evidence, judge_model, scraper
-from orchestrator.directives import extract_filter_directives
+from orchestrator import knobs as knobs_live
+from orchestrator.directives import extract_filter_directives, trial_arms
 from orchestrator.live_prompt import today_date
 from orchestrator.phases import p3_research
 from orchestrator.phases.common import (
@@ -67,6 +68,13 @@ def _confidence_fields(
         "judge_confidence_score": agg.get("confidence_score"),
         "judge_confidence_reason": " | ".join(reasons)[:400] if reasons else None,
     }
+
+
+def extreme_disagreement(p: float, q: float | None, band: float, max_gap: float) -> bool:
+    """A big gap at an extreme price (q within ``band`` of 0 or 1): likelier a misread than an edge (code decides)."""
+    if q is None:
+        return False
+    return (q < band or q > 1.0 - band) and abs(p - q) > max_gap
 
 
 def thin_evidence_disagreement(
@@ -256,6 +264,9 @@ def _research_market_body(
         crux_meta, agg["spread"] if len(samples) == 2 else None, failed,
         judge_arm=arm, judge_framing=plan[0][1] if arm == "one" else None, compound=comp,
     )
+    arms = trial_arms(market_id, directives)  # agents in an A/B directive trial: this market's arm per agent
+    if arms:
+        fields["agent_arms"] = arms
     discounted = _discounted_sources(samples)
     if discounted:
         fields["discounted_sources"] = discounted
@@ -292,6 +303,8 @@ def _research_market_body(
             would_skip = "compound_inconsistent"
         elif q is not None and abs(agg["p"] - q) > knobs["research_max_q_gap"]:
             would_skip = "probable_misread"
+        elif extreme_disagreement(agg["p"], q, knobs_live.get("extreme_q_band"), knobs_live.get("extreme_max_gap")):
+            would_skip = "extreme_disagreement"
         elif thin_evidence_disagreement(crux_meta, agg["p"], q, knobs["research_thin_evidence_max_gap"]):
             would_skip = "thin_evidence_disagreement"
         quick = quick or {}
@@ -311,6 +324,9 @@ def _research_market_body(
         return None
     if q is not None and abs(agg["p"] - q) > knobs["research_max_q_gap"]:
         _skip_research(vault, row, "full", "probable_misread", **values)
+        return None
+    if extreme_disagreement(agg["p"], q, knobs_live.get("extreme_q_band"), knobs_live.get("extreme_max_gap")):
+        _skip_research(vault, row, "full", "extreme_disagreement", **values)
         return None
     if thin_evidence_disagreement(crux_meta, agg["p"], q, knobs["research_thin_evidence_max_gap"]):
         log.info(

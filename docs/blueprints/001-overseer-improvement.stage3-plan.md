@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-Status: **draft, waiting for owner review**.
+Status: **approved 2026-11-29, built 2026-11-29 (not yet deployed)**.
 
 **Goal:** the Overseer can tune about 30 settings inside ranges the owner sets, studies the data in steps through a notebook of hypotheses whose numbers code computes, writes short per-agent directives that are A/B tested before they become the default, and sends every change as a plain-language proposal through the concierge with Yes/No.
 

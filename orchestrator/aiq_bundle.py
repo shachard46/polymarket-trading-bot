@@ -7,6 +7,7 @@ and map all failures into per-query JSON payloads so the main thread never crash
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import sys
 import threading
@@ -167,10 +168,17 @@ def _fresh(entry: Any, now: float, ttl: float) -> bool:
     return 0 <= age < ttl and bool(str(entry.get("research_data") or "").strip())
 
 
+def directive_salt(directive: str | None) -> str:
+    """Short hash of an agent directive for cache keys; ``""`` (key unchanged) when there is none."""
+    text = (directive or "").strip()
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8] if text else ""
+
+
 def fetch_research_bundle_cached(
     queries: list[str],
     cache_path: Path,
     *,
+    key_salt: str = "",
     fetch: Callable[[list[str]], list[dict[str, Any]]] = fetch_research_bundle,
     now: float | None = None,
     ttl_sec: float = AIQ_CACHE_TTL_SEC,
@@ -190,7 +198,7 @@ def fetch_research_bundle_cached(
     with _cache_lock:
         cache = _read_cache(cache_path)
         for i, query in enumerate(queries):
-            key = normalize_query(query)
+            key = normalize_query(query) + (f"|d:{key_salt}" if key_salt else "")
             entry = cache.get(key)
             if _fresh(entry, clock, ttl_sec):
                 out[i] = {"query": query, "research_data": entry["research_data"], "error": None}

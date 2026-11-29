@@ -1,6 +1,6 @@
 # 001 Stage 2 execution plan: price watch
 
-Blueprint: [001-overseer-improvement.md](001-overseer-improvement.md), stage 2. Status: **approved 2026-11-29**, built 2026-11-29 (not yet deployed).
+Blueprint: [001-overseer-improvement.md](001-overseer-improvement.md), stage 2. Status: **deployed 2026-11-29**.
 
 Base: stage 1 (clean data) committed first. Price watch reuses its labels: `scoring_group`, era, `category_group`, `q_research`.
 

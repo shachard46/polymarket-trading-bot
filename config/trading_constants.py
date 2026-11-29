@@ -118,21 +118,12 @@ FILTERS = {
     "research_max_quick_width": RESEARCH_MAX_QUICK_WIDTH,
     "research_max_sample_spread": RESEARCH_MAX_SAMPLE_SPREAD,
     "research_max_q_gap": RESEARCH_MAX_Q_GAP,
-    "research_thin_evidence_max_gap": RESEARCH_THIN_EVIDENCE_MAX_GAP,  # read-only default: not an Overseer knob (not in BOUNDS)
+    "research_thin_evidence_max_gap": RESEARCH_THIN_EVIDENCE_MAX_GAP,  # also an Overseer knob (config/overseer_knobs.py)
 }
 
-# Overseer guard-rails. ONLY these knobs may appear in the directives `filters:` block; sizing
+# Overseer guard-rails. ONLY the registered knobs (config/overseer_knobs.py) may appear in the directives `filters:` block; sizing
 # (LAMBDA, KELLY_FRAC, F_MAX, caps) is deliberately absent and off-limits to the Overseer.
-BOUND_MAX_STEP_FRAC = 0.15          # a knob may move at most 15% of its current value per version
-BOUNDS = {
-    "gate_min_q":                 {"min": 0.03, "max": 0.15, "max_step_frac": BOUND_MAX_STEP_FRAC},
-    "gate_max_q":                 {"min": 0.85, "max": 0.97, "max_step_frac": BOUND_MAX_STEP_FRAC},
-    "min_days_to_resolution":     {"min": 3,    "max": 21,   "max_step_frac": BOUND_MAX_STEP_FRAC},
-    "max_days_to_resolution":     {"min": 30,   "max": 120,  "max_step_frac": BOUND_MAX_STEP_FRAC},
-    "research_max_quick_width":   {"min": 0.15, "max": 0.45, "max_step_frac": BOUND_MAX_STEP_FRAC},
-    "research_max_sample_spread": {"min": 0.08, "max": 0.25, "max_step_frac": BOUND_MAX_STEP_FRAC},
-    "research_max_q_gap":         {"min": 0.20, "max": 0.45, "max_step_frac": BOUND_MAX_STEP_FRAC},
-}
+from config.overseer_knobs import BOUND_MAX_STEP_FRAC, BOUNDS  # noqa: E402,F401  (registry in config/overseer_knobs.py)
 MAX_KNOBS_CHANGED_PER_RUN = 2       # more than this in one directives doc -> reject the whole doc
 KNOB_COOLDOWN_VERSIONS = 3          # a knob changed at version V may change again at V + 3
 # Directive TEXT guard (fixed group, NOT Overseer knobs, not in BOUNDS). The knobs are bounded; the free text of
@@ -147,6 +138,22 @@ DIRECTIVE_TEXT_FORBIDDEN_PATTERNS = (    # (reason, case-insensitive regex)
     ("market_talk", r"polymarket|kalshi|predictit|manifold|metaculus|market[\s_-]+price|implied[\s_-]+probabilit|\bodds\b"),
     ("instruction_override", r"ignore\s+(?:all|any|the|previous|prior|above|earlier)(?:\s+\w+){0,2}\s+(?:instructions?|rules|prompts?)"
                              r"|system\s+prompt|you\s+are\s+now|disregard|new\s+instructions"),
+)
+# Text read only by the Overseer and the owner (notebook statements, proposal fields), never by research models:
+# links and override phrases stay forbidden, but comparing our estimate with the market price is allowed there.
+OWNER_TEXT_FORBIDDEN_PATTERNS = tuple(p for p in DIRECTIVE_TEXT_FORBIDDEN_PATTERNS if p[0] != "market_talk")
+# Per-agent directive sections (`## Agent: <name>` in active_directives.md). Key = section name, value = the agent
+# roles that receive it as `agent_directive`. Triage, auditor, source classifier, scout and concierge get none.
+AGENT_SECTIONS = {
+    "architect": ["briefer"],
+    "gap_analyzer": ["gap_analyzer"],
+    "web_search": ["web_searcher", "web_extractor"],
+    "judge": ["deep_researcher"],
+    "post_mortem": ["post_mortem_analyst"],
+}
+AGENT_SECTION_MAX_CHARS = 1500
+AGENT_SECTION_FORBIDDEN_PATTERNS = DIRECTIVE_TEXT_FORBIDDEN_PATTERNS + (
+    ("sizing", r"\bkelly\b|\bstake\b|\bbet[\s_-]+size|\bposition[\s_-]+size|\bbankroll\b"),
 )
 AUTO_REVERT_MIN_SCORED = 30         # resolved scored markets a version needs before it is judged
 AUTO_REVERT_BRIER_WORSE_BY = 0.02   # current Brier worse than previous by more than this -> revert
@@ -251,7 +258,9 @@ def effective_min_edge() -> float:
 
 # Orchestrator Scheduling (in seconds)
 PIPELINE_INTERVAL_SEC = 5 * 3600       # 5 hours
-OVERSEER_INTERVAL_SEC = 24 * 3600      # 24 hours
+OVERSEER_INTERVAL_SEC = 24 * 3600      # 24 hours (minimum gap between Overseer runs)
+DECLINE_COOLDOWN_RUNS = 2               # owner-only: after a declined proposal the same knob/direction is blocked this many Overseer runs
+OVERSEER_MAX_INTERVAL_SEC = 604800     # 7 days: the Overseer runs at least this often, even with few new resolutions
 
 # Vault directory paths (relative to workspace root)
 VAULT_PATHS = {

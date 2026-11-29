@@ -23,6 +23,7 @@ from config.trading_constants import STATUS_INACTIVE, STATUS_KEY, VAULT_PATHS
 from config.vault import resolve_vault_base
 
 from .directives import DirectivesMixin
+from .notebook import NotebookMixin
 from .research_bundle import ResearchBundleMixin
 from .schemas import (
     FilterLogPayload,
@@ -85,7 +86,7 @@ def _render_post_mortem_entry(content: str, analysis: str) -> str:
     return content
 
 
-class ObsidianManager(DirectivesMixin, ResearchBundleMixin):
+class ObsidianManager(DirectivesMixin, NotebookMixin, ResearchBundleMixin):
     """Single point of truth for all Vault I/O.
 
     Parameters

@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from obsidian_utils import ObsidianManager
-from config.trading_constants import TRIAGE_SHADOW_RATE
+from orchestrator import knobs
 from orchestrator import gate, ledger, polymarket_api, scraper
 from orchestrator.config import gate_budget, triage_budget
 from orchestrator.directives import extract_filter_directives
+from orchestrator.util import parse_ts
 from orchestrator.phases.agent_call import flag_inactive, run_structured_or_flag
 from orchestrator.categories import normalize_category
 from orchestrator.phases.common import (
@@ -48,7 +49,7 @@ _FETCH_WORKERS = 8
 def is_triage_shadow(market_id: str) -> bool:
     """Stable ~TRIAGE_SHADOW_RATE selection of triage rejects for the measure-only quick estimate."""
     digest = hashlib.sha256(("triage_shadow:" + str(market_id)).encode("utf-8")).hexdigest()
-    return int(digest[:8], 16) / 2**32 < TRIAGE_SHADOW_RATE
+    return int(digest[:8], 16) / 2**32 < knobs.get("triage_shadow_rate")
 
 
 def _event_triage_cache(vault: ObsidianManager) -> dict[str, dict[str, Any]]:
@@ -214,6 +215,15 @@ def normalize_country(raw: Any) -> str | None:
     return c.upper() if len(c) == 2 and c.isalpha() else None
 
 
+def _triage_stale(triage: dict[str, Any], now: datetime) -> bool:
+    """True when ``triage_recheck_days`` > 0 and the cached verdict is older than that (missing time counts as old)."""
+    days = knobs.get("triage_recheck_days")
+    if not days:
+        return False
+    at = parse_ts(triage.get("triaged_at"))
+    return at is None or now - at > timedelta(days=days)
+
+
 def _triage_verdict(
     vault: ObsidianManager,
     runner: AgentRunner,
@@ -229,6 +239,8 @@ def _triage_verdict(
     triage = (prior or {}).get("triage")
     if not (isinstance(triage, dict) and "researchable" in triage):
         triage = event_cache.get(str(event_id)) if event_id else None
+    if triage is not None and _triage_stale(triage, now):
+        triage = None
     if triage is not None:
         if triage.get("manipulation_risk") not in _MANIP_LEVELS:
             triage = {**triage, "manipulation_risk": "unknown"}
@@ -446,7 +458,7 @@ def _triage_batch_payloads(
     seen_events: set[str] = set()
     for _sc, market, prior, _base, fields in pending:
         triage = (prior or {}).get("triage")
-        if isinstance(triage, dict) and "researchable" in triage:
+        if isinstance(triage, dict) and "researchable" in triage and not _triage_stale(triage, datetime.now(timezone.utc)):
             continue
         event_id = fields["event_id"]
         if event_id:
@@ -494,6 +506,9 @@ def phase2_quantitative_routing(
        ``end_date`` recorded), unless ``PMBOT_TRIAGE_BUDGET`` > 0 caps it. Phase 3 reads that.
     """
     log.info("[PHASE 2] Gate + triage")
+    for m in target_markets:  # the title travels with market_data so every later ledger row carries it
+        if m.market_title and not m.market_data.get("market_title"):
+            m.market_data["market_title"] = m.market_title
     knobs = extract_filter_directives(vault.read_directives())
     now = datetime.now(timezone.utc)
     today = f"{now:%Y-%m-%d}"

@@ -41,6 +41,29 @@ def _stub_clob_quotes(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _directive_approval_off(monkeypatch):
+    """The shipped default is approval ON; phase tests that apply Overseer output run with it off (explicit 0)."""
+    monkeypatch.setenv("CONCIERGE_APPROVE_DIRECTIVES", "0")
+
+
+@pytest.fixture(autouse=True)
+def _arm_keys(monkeypatch):
+    """Judge-model arms need their provider keys (else markets fall back to primary); tests assume both are set."""
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "test-token")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+
+
+@pytest.fixture(autouse=True)
+def _reset_knobs():
+    """Overseer settings snapshot back to the registry defaults around every test."""
+    from orchestrator import knobs
+
+    knobs.reset()
+    yield
+    knobs.reset()
+
+
+@pytest.fixture(autouse=True)
 def _width_sizing(monkeypatch):
     """Plumbing tests size by the old range-width rule: stub evidence has no official sources, so the code-scored
     confidence level would be low (no trade). Confidence tests set SIZING_CONFIDENCE_SIGNAL themselves."""

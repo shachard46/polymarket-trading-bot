@@ -20,13 +20,13 @@ Vault/06_Concierge/
   outbox/                       Hub -> user
     offer-<market_id>-<tick>.json
     digest-<YYYY-MM-DD>.json
-    directive-v<N>.md           only when CONCIERGE_APPROVE_DIRECTIVES=1
+    directive-v<N>-<time>.md   only when CONCIERGE_APPROVE_DIRECTIVES=1 (default 1)
     _pending/                   directive payloads (Hub only)
     _done/                      processed or expired files
     _posted.json                posted file names (bot-owned)
   inbox/                        user -> Hub
     vote-<offer_id>.json
-    vote-directive-v<N>.json
+    vote-directive-v<N>-<time>.json
     _done/
 ```
 
@@ -49,9 +49,9 @@ One per UTC day, written by the first tick of that day.
 - `resolved_this_week`, `new_trades`, `new_offers` (last 24 h), `integrity_rejects` (reason to count, last 24 h)
 - `pending_directive_proposal`: file name or `null`
 
-### Directive proposal: `outbox/directive-v<N>.md`
+### Directive proposal: `outbox/directive-v<N>-<time>.md`
 
-Written only when `CONCIERGE_APPROVE_DIRECTIVES=1` and the Overseer proposes a change. Frontmatter: `proposal_id` (`directive-v<N>`), `base_version`, `new_version`, `created_at`, `expires_at` (`CONCIERGE_DIRECTIVE_TTL_SEC`). Body: knob changes, reason, a `Text changes` unified diff, stats excerpt, then `Reply yes or no. Vote file: inbox/vote-directive-v<N>.json`.
+Written only when `CONCIERGE_APPROVE_DIRECTIVES=1` and the Overseer proposes a change. Frontmatter: `proposal_id` (`directive-v<N>-<UTC timestamp>`, unique even when a trial-only proposal does not bump the version; older `directive-v<N>` ids still parse), `base_version`, `new_version`, `created_at`, `expires_at` (`CONCIERGE_DIRECTIVE_TTL_SEC`). Body sections: `## What`, `## Why`, `## Evidence (Overseer)`, `## Numbers from the data (computed by code)` (one block per cited hypothesis: statement, test, slice, markets, events, runs, latest effect and 90% CI), `## Expected effect`, `## How we'll know`, `## Changes` (knob `old -> new` with range, agent section changes, trial plan), then `Reply yes or no. Vote file: inbox/vote-directive-v<N>.json`. Trial promote or drop decisions travel in the same proposal and are applied first on a yes vote, then the new text is written on the fresh directives (so "drop X + new text for X" works). A section change for an agent whose trial keeps running is removed before sending (WARNING). A new proposal supersedes an open one (the old one expires, its hypotheses go back to watching). When the code floor or a decline block removes the main change but trial decisions remain, What is regenerated from the trial decisions and Why is marked. A malformed `trial_decisions` entry (unknown agent or action) or a non-object `agent_sections` rejects the whole Overseer output.
 
 ### Votes
 
@@ -74,7 +74,7 @@ Directive vote, `inbox/vote-directive-v<N>.json`:
 | Flag | Off (default) | On |
 |---|---|---|
 | `CONCIERGE_APPROVAL` | Phase 4 trades as before. An informational offer is written after each trade and the bot reports it as placed. Votes are not read. | Phase 4 writes `offer_pending` and does not trade. Nothing executes without a yes vote. Works the same in paper and live mode. |
-| `CONCIERGE_APPROVE_DIRECTIVES` | Overseer changes are applied directly (bounds, cooldown, auto-revert). | Each change becomes `directive-v<N>.md` and waits for a vote. |
+| `CONCIERGE_APPROVE_DIRECTIVES` (default **1**, so the On column applies) | Overseer changes are applied directly (bounds, cooldown, auto-revert). Set 0 for this. | Each change becomes `directive-v<N>.md` and waits for a vote. |
 | `CONCIERGE_POLL_SEC` | Not used: the loop sleeps the full pipeline interval. | Between ticks the loop reads `inbox/` every N seconds. Only the flags that are on are polled. |
 | `CONCIERGE_OFFER_TTL_SEC` | Written into `expires_at`; no effect. | Offers past it are closed `offer_expired` by the poll. Default 14400 (4 h). |
 | `CONCIERGE_DIRECTIVE_TTL_SEC` | Written into `expires_at` of proposals; no effect. | Proposals past it are dropped. Default 172800 (48 h). |
@@ -93,7 +93,7 @@ With `CONCIERGE_APPROVE_DIRECTIVES=1`, a proposal resolves as:
 
 - `yes`, directives still at `base_version`: re-validated by `write_directives` and applied as a new version.
 - `yes`, directives moved since the proposal: rejected, dropped.
-- `no`, or no vote before expiry: dropped. The Overseer's 24 h throttle still applies.
+- `no`, or no vote before expiry: dropped. The cited hypotheses go back to `watching` (with the decline time), and the same knob in the same direction is blocked for `DECLINE_COOLDOWN_RUNS` (2) Overseer runs. The Overseer's 24 h throttle still applies.
 
 Turning `CONCIERGE_APPROVAL` off stops vote processing, so pending offers stay pending until it is turned back on. Their intents keep the market blocked meanwhile.
 
@@ -129,5 +129,6 @@ Turning `CONCIERGE_APPROVAL` off stops vote processing, so pending offers stay p
 
 - Relays `offer-*.json`, `digest-*.json` and `directive-*.md` from the outbox, once each. Offers and proposals go out even in quiet hours. Digests wait until the window ends.
 - Only `DISCORD_OWNER_ID` can press buttons or ask questions. Other users are ignored.
+- Proposal message: What, Why, Expected effect, one line per cited hypothesis with its numbers, then "Ask me about this proposal" and the Yes/No buttons. At most 1900 characters, cut only at line ends. The change lines are never dropped (order of dropping: Why, the long form of the numbers lines, Expected effect, numbers, What); if needed section lines are cut to one line and "Full proposal: <file>" is added.
 - Button presses write `inbox/vote-<id>.json`. The Hub validates the vote as for any vote file.
-- Questions in the channel or by DM get a read-only answer from `stats.md`, the last ledger rows and the research notes named in the question.
+- Questions in the channel or by DM get a read-only answer from `stats.md`, the last ledger rows and the research notes named in the question. A question that names a proposal (its id or the word "proposal") also gets the open proposal file and its cited notebook entries.

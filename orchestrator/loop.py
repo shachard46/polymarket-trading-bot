@@ -14,7 +14,7 @@ from orchestrator.config import (
     auto_replay,
     runner_mode,
 )
-from orchestrator import ledger, notify, price_watch, runner as _runner
+from orchestrator import knobs, ledger, notify, price_watch, runner as _runner
 from orchestrator.phases.p4_approval import process_inbox
 from orchestrator.phases.p6_overseer import process_directive_votes
 from orchestrator.phases import (
@@ -35,6 +35,7 @@ def run_pipeline_tick(vault: ObsidianManager) -> None:
     """Run a single phase 1 → 5 sweep over the scraper queue."""
     tick_id = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%S")
     notify.set_tick(tick_id)
+    knobs.refresh(vault)  # Overseer-tunable settings for this tick (defaults until a directive overrides)
     target_ids = phase1_data_ingestion(vault)
     target_ids = [
         m

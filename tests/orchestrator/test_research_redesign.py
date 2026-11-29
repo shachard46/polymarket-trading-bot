@@ -137,7 +137,7 @@ def test_models_never_see_q(world, vault):
         assert "0.4137" not in json.dumps(payload)
     # the architect payload is the text fields plus the depth and the scout landscape
     assert set(world.of("briefer")[0]) == {
-        "market_id", "title", "description", "resolution_source", "end_date", "category", "today", "depth", "scout",
+        "market_id", "title", "description", "resolution_source", "end_date", "category", "today", "depth", "scout", "agent_directive",
     }
     assert set(world.of("scout")[0]) == {
         "market_id", "title", "description", "resolution_source", "end_date", "category", "today", "evidence",

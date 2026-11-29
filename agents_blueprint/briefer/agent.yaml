@@ -13,6 +13,7 @@ input_schema:
   today: string
   depth: string
   scout: "dict | null"
+  agent_directive: "string | null"
 output_schema:
   market_id: string
   cruxes: list[dict]

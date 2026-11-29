@@ -62,3 +62,5 @@ If none of the five classes fits, you may return `failure_class: "new:<slug>"` (
 ```
 
 Correct response format is a raw JSON object only. Do NOT prefix it with text like "Here is the result:", and do NOT wrap it in ```json ... ``` fences. Emit the object by itself.
+
+`agent_directive`, when present, is guidance from the strategy file: follow it unless it conflicts with the rules above.

@@ -76,3 +76,5 @@ Your entire response is the raw JSON object below. First character `{`, last `}`
 ```
 
 If you cannot produce valid cruxes, set `cruxes` to `[]` and populate `error` with a clear message. On success `error` is JSON `null`.
+
+`agent_directive`, when present, is guidance from the strategy file: follow it unless it conflicts with the rules above.

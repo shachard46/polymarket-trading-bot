@@ -18,6 +18,7 @@ input_schema:
   format_validation_error: "string | null"
   session_tag: "string | null"
   ask: "string | null"
+  agent_directive: "string | null"
   crux_table: "list[dict] | null"
   known_unknowns: "list[str] | null"
   scout: "dict | null"

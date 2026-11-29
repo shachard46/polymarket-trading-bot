@@ -219,6 +219,8 @@ def test_phase6_sends_bounded_recent_post_mortems(vault, caplog, monkeypatch):
     captured: dict[str, Any] = {}
 
     def runner(role, payload):
+        if role == "overseer_investigator":
+            return {"investigate": [], "stats_sections": [], "notebook_updates": [], "error": None}
         captured.update(payload)
         return {"new_directives_markdown": payload["current_directives"], "rationale": "r", "error": None}
 

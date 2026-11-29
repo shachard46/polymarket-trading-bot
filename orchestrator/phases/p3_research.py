@@ -33,6 +33,7 @@ from pydantic import BaseModel
 
 import agents_blueprint  # module import avoids a cycle when agents_blueprint is imported first
 from config.trading_constants import (
+    AGENT_SECTIONS,
     AUDIT_MAX_LINES,
     BRAVE_PAGE_TEXT_CHARS,
     CRUX_COUNT,
@@ -40,7 +41,6 @@ from config.trading_constants import (
     CRUX_SEARCH_WORKERS,
     DEPTH_FULL_MIN_USD,
     EVIDENCE_QUALITY_TIERS,
-    GAP_MAX_QUERIES,
     JUDGE_LINES_PER_CRUX,
     LOCAL_QUERY_ROLES,
     RESEARCH_LOCAL_EXTRA_WEB_CALLS,
@@ -49,7 +49,6 @@ from config.trading_constants import (
     JUDGE_PARTIAL_LINES,
     MAX_GAP_ROUNDS,
     MAX_ORDER_USD,
-    RESEARCH_MAX_WEB_CALLS,
     RESEARCH_PIPELINE,
 )
 from obsidian_utils import ObsidianManager
@@ -65,7 +64,8 @@ from orchestrator.agent_outputs import (
     ScoutOutput,
     SourceClassifierOutput,
 )
-from orchestrator import judge_model
+from orchestrator import judge_model, knobs
+from orchestrator.directives import agent_directive_for, agent_directive_for_role
 from orchestrator.config import FORCED_SYNTHESIS_OVERRIDE, JUDGE_ARM_ONE
 from orchestrator.parse import agent_error_reason, normalize_structured_output, run_agent_with_format_retries
 from orchestrator.phases.agent_call import check_complete, invoke_deep_researcher
@@ -240,14 +240,22 @@ def make_fetch(
     """Evidence fetcher for one market (thread-safe) and its ``{source, fallback}`` state (updated on an A-IQ fallback)."""
     state: dict[str, Any] = {"source": resolve_source(vault, market_id)[0], "fallback": False}
     state_lock = threading.Lock()
+    web_directive = agent_directive_for("web_search", market_id, vault.read_directives())[0]
+    fetch_runner = runner
+    if web_directive:  # the web_search section reaches web_searcher / web_extractor wherever they are called from
+
+        def fetch_runner(role: str, payload: dict[str, Any]) -> Any:  # noqa: F811 - wraps the caller's runner
+            if role in AGENT_SECTIONS["web_search"]:
+                payload = {**payload, "agent_directive": web_directive}
+            return runner(role, payload)
 
     def fetch(queries: list[str], locale: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         with state_lock:
             source = state["source"]
         if locale:
-            rows, used, fell = fetch_rows(vault, market_id, queries, runner, today, source, locale)
+            rows, used, fell = fetch_rows(vault, market_id, queries, fetch_runner, today, source, locale)
         else:
-            rows, used, fell = fetch_rows(vault, market_id, queries, runner, today, source)
+            rows, used, fell = fetch_rows(vault, market_id, queries, fetch_runner, today, source)
         if fell:
             with state_lock:
                 state["source"], state["fallback"] = used, True
@@ -346,6 +354,8 @@ def _normalize_cruxes(
     component the architect left out) and the first crux of each component survives the count cap.
     """
     lo, hi = CRUX_COUNT[depth]
+    if depth == "full":
+        hi = int(knobs.get("crux_count_full_max"))
     title = str(row.get("market_title") or "").strip()
     end = str((row.get("market_data") or {}).get("end_date") or "")[:10]
     tpl = _templates(title, end)
@@ -428,10 +438,10 @@ def _normalize_cruxes(
 
 def _architect(
     runner: AgentRunner, row: dict[str, Any], today: str, depth: str, scout: dict[str, Any] | None, flags: list[str],
-    locale: dict[str, Any] | None = None,
+    locale: dict[str, Any] | None = None, agent_directive: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, Any] | None]:
     """Returns ``(cruxes, compound spec or None, locale)``; the scout's ``locale`` wins over the architect's own."""
-    payload = {**_text_fields(row, today), "depth": depth, "scout": scout}
+    payload = {**_text_fields(row, today), "depth": depth, "scout": scout, "agent_directive": agent_directive}
     playbook = playbook_for((row.get("market_data") or {}).get("category"))
     if playbook:
         payload["playbook"] = playbook  # optional key: only present when the category has a playbook
@@ -488,13 +498,13 @@ def _initial_jobs(cruxes: list[dict[str, Any]], budget: WebBudget) -> list[tuple
             jobs.append((c, c["queries"][0]))
     for c in cruxes:  # local-language queries next: they have their own extra budget
         for q in c.get("queries_local") or []:
-            if budget.take(1, reserve=GAP_MAX_QUERIES):
+            if budget.take(1, reserve=int(knobs.get("gap_max_queries"))):
                 jobs.append((c, q))
     for c in cruxes:
         if c.get("source") == "rules":
             continue
         for q in c["queries"][1:]:
-            if budget.take(1, reserve=GAP_MAX_QUERIES):
+            if budget.take(1, reserve=int(knobs.get("gap_max_queries"))):
                 jobs.append((c, q))
     return jobs
 
@@ -520,7 +530,7 @@ def _comparator_followup(crux: dict[str, Any], today: str) -> str:
 def _gap_round(
     runner: AgentRunner, row: dict[str, Any], today: str, cruxes: list[dict[str, Any]],
     rows: list[dict[str, Any]], budget: WebBudget, fetch: Callable[[list[str]], list[dict[str, Any]]],
-    flags: list[str],
+    flags: list[str], agent_directive: str | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """Assess every crux, run at most one round of follow-up searches; returns (new rows, follow-up query count)."""
     lines = _labelled_lines_by_crux(rows, today)
@@ -530,7 +540,7 @@ def _gap_round(
     md = row.get("market_data") or {}
     payload = {
         "market_id": row["market_id"], "title": row.get("market_title", ""), "end_date": md.get("end_date"),
-        "today": today, "assess_only": False,
+        "today": today, "assess_only": False, "agent_directive": agent_directive,
         "cruxes": [
             {"crux_id": c["crux_id"], "role": c["role"], "question": c["question"], "moves_p_if": c["moves_p_if"],
              "evidence": lines.get(c["crux_id"], [])}
@@ -571,7 +581,7 @@ def _gap_round(
                     log.info("[PHASE 3] gap: added comparator follow-up for %s: %s", row["market_id"], q)
                     break
         jobs: list[tuple[dict[str, Any], str]] = []
-        for c, q in wanted[:GAP_MAX_QUERIES]:  # lowest-priority (last) analyzer queries fall off the cap
+        for c, q in wanted[: int(knobs.get("gap_max_queries"))]:  # lowest-priority (last) analyzer queries fall off the cap
             if not budget.take(1):
                 break
             jobs.append((c, q))
@@ -749,7 +759,8 @@ def build_evidence(
     """
     market_id = row["market_id"]
     flags: list[str] = []
-    budget = WebBudget(RESEARCH_MAX_WEB_CALLS)
+    directives = vault.read_directives()  # one read: the per-agent sections of this research
+    budget = WebBudget(int(knobs.get("research_max_web_calls")))
     saved = load_quick_scout(vault, market_id, today)
     if saved is None:  # a reused quick scout keeps the web-model note of its own search
         judge_model.reset_web(market_id)
@@ -761,7 +772,8 @@ def build_evidence(
     else:
         scout = _scout(runner, row, today, fetch, budget, flags)
     cruxes, compound_spec, locale = _architect(
-        runner, row, today, depth, scout, flags, normalize_locale((scout or {}).get("locale"))
+        runner, row, today, depth, scout, flags, normalize_locale((scout or {}).get("locale")),
+        agent_directive_for_role("briefer", market_id, directives),
     )
     if is_non_english(locale):
         budget.extend(RESEARCH_LOCAL_EXTRA_WEB_CALLS)
@@ -772,7 +784,9 @@ def build_evidence(
         "[LOCALE] %s: country=%s lang=%s local_queries=%d", market_id,
         (locale or {}).get("country"), (locale or {}).get("language"), local_queries,
     )
-    gap_rows, gap_queries = _gap_round(runner, row, today, cruxes, rows, budget, fetch, flags)
+    gap_rows, gap_queries = _gap_round(
+        runner, row, today, cruxes, rows, budget, fetch, flags, agent_directive_for_role("gap_analyzer", market_id, directives)
+    )
     rows = rows + gap_rows
     _classify_sources(vault, runner, market_id, rows, flags)
 

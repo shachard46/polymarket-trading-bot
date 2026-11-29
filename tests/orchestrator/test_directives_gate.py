@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from orchestrator.directives import directive_sections
+
 from typing import Any
 
 import pytest
@@ -68,12 +70,15 @@ def test_directives_payload_accepts_valid_doc():
 
 
 def test_phase6_quarantines_malformed_overseer_output(tmp_path, monkeypatch):
+    monkeypatch.setattr("orchestrator.phases.p6_overseer._floor_met", lambda nb, ids: True)
     monkeypatch.setenv("OVERSEER_MIN_NEW_RESOLVED", "0")
     vault = ObsidianManager(vault_base=tmp_path)
     vault.cold_start_protocol()
     seed_before = vault.read_directives()
 
     def bad_overseer(role: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if role == "overseer_investigator":
+            return {"investigate": [], "stats_sections": [], "notebook_updates": [], "error": None}
         return {
             "new_directives_markdown": "totally free-form garbage with no frontmatter",
             "rationale": "I felt creative",
@@ -83,18 +88,22 @@ def test_phase6_quarantines_malformed_overseer_output(tmp_path, monkeypatch):
     phases.phase6_macro_learning_loop(vault, runner=bad_overseer)
 
     # Directives must NOT have been overwritten.
-    assert vault.read_directives() == seed_before
+    assert directive_sections(vault.read_directives()) == directive_sections(seed_before)  # (the run is counted in frontmatter)
+    assert vault.latest_directives_version() == 1
 
     # No separate error vault — prior directives are retained in place.
     assert (tmp_path / "Vault" / "05_Errors").exists() is False
 
 
 def test_phase6_writes_directives_when_valid(tmp_path, monkeypatch):
+    monkeypatch.setattr("orchestrator.phases.p6_overseer._floor_met", lambda nb, ids: True)
     monkeypatch.setenv("OVERSEER_MIN_NEW_RESOLVED", "0")
     vault = ObsidianManager(vault_base=tmp_path)
     vault.cold_start_protocol()
 
     def good_overseer(role: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if role == "overseer_investigator":
+            return {"investigate": [], "stats_sections": [], "notebook_updates": [], "error": None}
         return {
             "new_directives_markdown": _VALID_DIRECTIVES,
             "rationale": "calibrated",
@@ -117,7 +126,7 @@ def test_extract_filter_directives_from_seed(vault):
 
 def test_extract_filter_directives_fallback_on_empty():
     parsed = extract_filter_directives("")
-    assert parsed == FILTERS
+    assert all(parsed[k] == v for k, v in FILTERS.items())  # FILTERS plus every registry knob at its default
 
 
 def test_extract_filter_directives_custom_yaml():

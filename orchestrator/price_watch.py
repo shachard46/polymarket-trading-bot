@@ -17,6 +17,7 @@ from typing import Any, Iterable
 
 from config.pipeline_eras import era_for_ts
 from config.trading_constants import PRICE_WATCH
+from orchestrator import knobs
 from orchestrator import polymarket_api
 from orchestrator.stats.groups import scoring_group
 from orchestrator.util import to_float
@@ -194,7 +195,7 @@ def checkpoint_row(
         "checkpoint": checkpoint, "checkpoint_ts": cts.isoformat(), "q_t": q_t,
         "point_age_hours": age_h, "missing": False,
         "move": move, "toward": toward, "gap_closed": gap_closed,
-        "max_abs_move": max_abs, "big_move": max_abs >= PRICE_WATCH["big_move"],
+        "max_abs_move": max_abs, "big_move": max_abs >= knobs.get("price_watch_big_move"),
         "entry": entry, "clv": clv, "daily_std": std,
         "noisy": None if std is None else std > PRICE_WATCH["noisy_daily_std"],
         "ts": (now or datetime.now(timezone.utc)).isoformat(),

@@ -44,7 +44,7 @@ _CRUX_KEYS = (
     "gap_queries", "audit_dropped", "audit_unverified", "framing_gap", "source_mix", "pipeline_flags", "web_calls",
     "judge_arm", "judge_framing", "compound_type", "compound_p", "compound_stated_p", "compound_gap", "compound_corr",
     "discounted_sources", "prior", "prior_kind", "base_rate", "base_rate_n",
-    "locale_country", "locale_language", "local_queries",
+    "locale_country", "locale_language", "local_queries", "agent_arms",
 )
 _ALLOCATION_SKILL_PATH = (
     _ROOT / "skills/calculate-trade-allocation/calculate_trade_allocation.py"

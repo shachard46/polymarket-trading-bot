@@ -48,6 +48,7 @@ def test_stub_briefer_includes_market_title():
             "today": "2026-10-22",
             "depth": "full",
             "scout": None,
+            "agent_directive": None,
         },
     )
     parsed = out if isinstance(out, dict) else parse_agent_json_or_yaml(out)
@@ -79,6 +80,7 @@ def test_stub_deep_researcher_returns_parseable_complete_payload():
             "crux_table": None,
             "known_unknowns": None,
             "scout": None,
+            "agent_directive": None,
         },
     )
     parsed = parse_deep_researcher_json(out)
@@ -120,6 +122,7 @@ def test_stub_error_deep_researcher_carries_error_in_frontmatter(monkeypatch):
             "crux_table": None,
             "known_unknowns": None,
             "scout": None,
+            "agent_directive": None,
         },
     )
     parsed = parse_deep_researcher_json(out)

@@ -10,12 +10,8 @@ from typing import Any
 from config.trading_constants import (
     CONFIDENCE_HIGH_AUDIT_DROPPED_MAX,
     CONFIDENCE_HIGH_BASE_RATE_N_MIN,
-    CONFIDENCE_HIGH_OFFICIAL_SHARE_MIN,
-    CONFIDENCE_HIGH_SPREAD_MAX,
-    CONFIDENCE_HIGH_UNANSWERED_MAX,
-    CONFIDENCE_LOW_OFFICIAL_SHARE_MAX,
-    CONFIDENCE_LOW_SPREAD_MIN,
 )
+from orchestrator import knobs
 
 _STRONG_TIERS = ("official", "major")
 
@@ -61,9 +57,9 @@ def compute_confidence(
         reasons.append("evidence_none_answered")
     if ev_contradicted:
         reasons.append(f"evidence_contradicted:{ev_contradicted}")
-    if spread is not None and spread > CONFIDENCE_LOW_SPREAD_MIN:
+    if spread is not None and spread > knobs.get("conf_low_spread"):
         reasons.append(f"judge_spread:{spread:.2f}")
-    if strong < CONFIDENCE_LOW_OFFICIAL_SHARE_MAX:
+    if strong < knobs.get("conf_low_official_share"):
         reasons.append(f"official_share:{strong:.2f}")
     if evidence_fallback and ev_answered == 0:
         reasons.append("evidence_fallback")
@@ -72,9 +68,9 @@ def compute_confidence(
 
     if ev_unanswered:
         reasons.append(f"evidence_unanswered:{ev_unanswered}")
-    if unanswered > CONFIDENCE_HIGH_UNANSWERED_MAX:
+    if unanswered > knobs.get("conf_high_max_unanswered"):
         reasons.append(f"unanswered:{unanswered}")
-    if strong < CONFIDENCE_HIGH_OFFICIAL_SHARE_MIN:
+    if strong < knobs.get("conf_high_official_share"):
         reasons.append(f"official_share:{strong:.2f}")
     prior_ok = prior_kind == "structural" or (
         prior_kind == "reference_class" and (base_rate_n or 0) >= CONFIDENCE_HIGH_BASE_RATE_N_MIN
@@ -83,7 +79,7 @@ def compute_confidence(
         reasons.append(f"prior:{prior_kind or 'none'}")
     if dropped > CONFIDENCE_HIGH_AUDIT_DROPPED_MAX:
         reasons.append(f"audit_dropped:{dropped}")
-    if spread is not None and spread > CONFIDENCE_HIGH_SPREAD_MAX:
+    if spread is not None and spread > knobs.get("conf_high_spread"):
         reasons.append(f"judge_spread:{spread:.2f}")
     if reasons:
         return {"confidence_level": "medium", "confidence_reasons": reasons}

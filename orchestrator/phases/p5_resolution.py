@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from obsidian_utils import ObsidianManager, VaultWriteError, read_json, write_json_atomic
+from orchestrator.directives import agent_directive_for_role
 from orchestrator.gate import parse_ts
 from orchestrator import failure_tags, ledger, scraper, stats
 from orchestrator.phases.agent_call import run_structured_agent
@@ -280,6 +281,7 @@ def _post_mortem_payload(
     researched_at = research.get("researched_at") or research.get("as_of")
     return {
         "market_id": market_id,
+        "agent_directive": agent_directive_for_role("post_mortem_analyst", market_id, vault.read_directives()),
         "original_research": vault.read_post_mortem(market_id),
         "execution_log": vault.read_trade_log(market_id),
         "resolution_data": resolution,

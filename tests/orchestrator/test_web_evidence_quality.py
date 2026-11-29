@@ -261,6 +261,6 @@ def test_web_extractor_role_is_registered_without_web_tools():
 
     spec = agents_blueprint.AGENTS["web_extractor"]
     assert direct_runner._web_for(spec) is False
-    out = spawn_agent("web_extractor", {"market_id": "m", "query": "q", "today": TODAY,
+    out = spawn_agent("web_extractor", {"market_id": "m", "query": "q", "today": TODAY, "agent_directive": None,
                                          "pages": [{"url": "https://a.org", "title": "", "page_age": None, "text": "t"}]})
     assert "https://a.org" in out["results"][0]["research_data"]

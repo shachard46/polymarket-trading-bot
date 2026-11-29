@@ -38,6 +38,7 @@ from orchestrator.stats.groups import (
 )
 from orchestrator.stats.cost import cost_stats, web_filter_stats
 from orchestrator.stats.price_watch import CHECKPOINTS, price_watch_stats
+from orchestrator.stats.trials import agent_trial_stats
 from orchestrator.stats.pnl import TAX, _group, _pnl_groups, offers_stats, pnl_summary
 
 
@@ -98,6 +99,7 @@ def compute_stats(
     out["lambda"] = fit_lambda(rows)
     out["cost"] = cost_stats(rows, usage or [])
     out["web_filter"] = web_filter_stats(web_filter or [])
+    out["agent_trials"] = agent_trial_stats(rows, price_watch or [])
     out["price_watch"] = price_watch_stats(price_watch or [], res, current_era(rows))
     return out
 
@@ -419,6 +421,24 @@ def _render_price_watch(s: dict[str, Any]) -> list[str]:
     return L
 
 
+def _render_agent_trials(s: dict[str, Any]) -> list[str]:
+    t = s.get("agent_trials") or {}
+    L = ["", "## Agent directive trials", ""]
+    if not t:
+        return L + ["No agent directive trial rows yet.", ""]
+    L += ["Per agent in trial: Brier(p) - Brier(q) on resolved full-research markets (negative = better than the market)",
+          "and the 7d price move toward our guess; 90% cluster CI by event.", "",
+          "| agent | arm | n markets | events | Brier(p) - Brier(q) | n 7d | toward 7d |", "|---|---|---|---|---|---|---|"]
+    for agent, arms in t.items():
+        for arm, v in arms.items():
+            tw = v["toward"]
+            L.append(
+                f"| {agent} | {arm} | {v['n']} | {v['clusters']} | {_fmt(v['brier_diff'])}{_ci_txt(v['ci'])} | "
+                f"{tw['n']} | {_fmt(tw['mean'])}{_ci_txt(tw['ci'])} |"
+            )
+    return L + [""]
+
+
 def _render_cost_per_market(s: dict[str, Any]) -> list[str]:
     """Long per-market table: rendered last so a size cap drops it first."""
     c = s.get("cost")
@@ -458,7 +478,7 @@ def render_stats(s: dict[str, Any]) -> str:
     L += _render_brier_by(s, "provider", "provider", "brier_by_provider")
     for section in (
         _render_shadow, _render_signal_coverage, _render_triage_shadow,
-        _render_gate_flags, _render_integrity, _render_price_watch, _render_offers, _render_calibration,
+        _render_gate_flags, _render_integrity, _render_price_watch, _render_agent_trials, _render_offers, _render_calibration,
         _render_pnl, _render_counterfactual, _render_false_negative_and_lambda, _render_cost,
         _render_web_filter, _render_cost_per_market,
     ):

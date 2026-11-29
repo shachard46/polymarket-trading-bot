@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from orchestrator.directives import directive_sections
+
 import json
 from typing import Any
 
 import pytest
 
+from config.overseer_knobs import knob_defaults
 from config.trading_constants import AUTO_REVERT_MIN_SCORED, BOUND_MAX_STEP_FRAC, BOUNDS, FILTERS
 from obsidian_utils import ObsidianManager, VaultWriteError
 from orchestrator import gate, ledger, phases, replay, scraper, stats
@@ -32,7 +35,7 @@ def vault(tmp_path, monkeypatch):
 
 def doc(body: str = "Body.", **knobs: Any) -> str:
     """A complete directives doc with every knob at its default unless overridden."""
-    values = {k: FILTERS[k] for k in BOUNDS} | knobs
+    values = {k: knob_defaults()[k] for k in BOUNDS} | knobs
     block = "\n".join(f"  {k}: {v}" for k, v in values.items())
     return (
         "---\ntitle: Active Directives\n---\n\n# Active Directives\n\n"
@@ -64,7 +67,7 @@ def test_seed_is_integer_version_one_and_archived(vault):
     assert ledger.current_directive_version(vault) == 1
     assert (vault.directives_history_dir() / "v1.md").read_text() == vault.read_directives()
     assert set(effective_knobs(vault.read_directives())) == set(BOUNDS)
-    assert effective_knobs(vault.read_directives()) == {k: FILTERS[k] for k in BOUNDS}
+    assert effective_knobs(vault.read_directives()) == {k: knob_defaults()[k] for k in BOUNDS}
 
 
 def test_legacy_seed_version_migrates_to_one(tmp_path):
@@ -107,13 +110,15 @@ def test_ledger_rows_stamp_integer_version(vault):
 # --- bounds -----------------------------------------------------------------
 
 
-def test_bounds_table_has_only_gate_and_research_knobs():
-    assert set(BOUNDS) == {
+def test_bounds_table_has_registry_knobs():
+    legacy = {
         "gate_min_q", "gate_max_q", "min_days_to_resolution", "max_days_to_resolution",
         "research_max_quick_width", "research_max_sample_spread", "research_max_q_gap",
     }
-    assert all(b["max_step_frac"] == BOUND_MAX_STEP_FRAC and b["min"] < b["max"] for b in BOUNDS.values())
-    assert all(b["min"] <= FILTERS[k] <= b["max"] for k, b in BOUNDS.items())
+    assert legacy <= set(BOUNDS)
+    assert all(BOUNDS[k]["max_step_frac"] == BOUND_MAX_STEP_FRAC for k in legacy)
+    assert all(b["min"] < b["max"] for b in BOUNDS.values())
+    assert all(b["min"] <= knob_defaults()[k] <= b["max"] for k, b in BOUNDS.items())
 
 
 def test_valid_small_change_accepted():
@@ -191,6 +196,8 @@ class Overseer:
         self.payloads: list[dict[str, Any]] = []
 
     def __call__(self, role: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if role == "overseer_investigator":
+            return {"investigate": [], "stats_sections": [], "notebook_updates": [], "error": None}
         assert role == "overseer"
         self.payloads.append(payload)
         return {
@@ -243,13 +250,14 @@ def test_phase6_payload_has_stats_failure_classes_bounds_and_15_post_mortems(vau
     assert len(payload["post_mortems"]) <= 15
     assert all(len(p["content"]) <= 5 * 1024 for p in payload["post_mortems"])
     assert payload["failure_class_counts"] == {"bad_info": 1, "variance": 2}
-    assert payload["stats_md"].startswith("# Stats")
+    assert "stats_md" not in payload and {"digest", "notebook", "details"} <= set(payload)
     assert {b["knob"] for b in payload["bounds"]} == set(BOUNDS)
     row = next(b for b in payload["bounds"] if b["knob"] == "research_max_q_gap")
     assert row["current"] == 0.4 and row["min"] == 0.2 and row["locked"] is False
 
 
 def test_phase6_applies_valid_change_and_noop_does_not_bump(vault, monkeypatch):
+    monkeypatch.setattr("orchestrator.phases.p6_overseer._floor_met", lambda nb, ids: True)
     monkeypatch.setenv("OVERSEER_MIN_NEW_RESOLVED", "0")
     phases.phase6_macro_learning_loop(vault, runner=Overseer())  # no change proposed
     assert ledger.current_directive_version(vault) == 1
@@ -260,11 +268,13 @@ def test_phase6_applies_valid_change_and_noop_does_not_bump(vault, monkeypatch):
 
 
 def test_phase6_rejects_whole_doc_on_bounds_violation(vault, monkeypatch, caplog):
+    monkeypatch.setattr("orchestrator.phases.p6_overseer._floor_met", lambda nb, ids: True)
     monkeypatch.setenv("OVERSEER_MIN_NEW_RESOLVED", "0")
     before = vault.read_directives()
     bad = doc("Rewritten protocol.", research_max_q_gap=0.46)  # also edits the protocol text
     phases.phase6_macro_learning_loop(vault, runner=Overseer(bad))
-    assert vault.read_directives() == before  # protocol edit rejected with it
+    assert directive_sections(vault.read_directives()) == directive_sections(before)  # protocol edit rejected with it
+    assert vault.latest_directives_version() == 1
     assert "rejected" in caplog.text
     assert list(ledger.iter_rows(vault)) == []  # ledger nothing
     assert sorted(p.name for p in vault.directives_history_dir().glob("v*.md")) == ["v1.md"]
@@ -336,7 +346,7 @@ def test_replay_directives_cli_restores_as_new_version(tmp_path, capsys):
     assert ledger.current_directive_version(v) == 4
     fm = fm_of(v)
     assert fm["restored_from"] == 1 and "replay --directives" in fm["restore_note"]
-    assert effective_knobs(v.read_directives()) == {k: FILTERS[k] for k in BOUNDS}
+    assert effective_knobs(v.read_directives()) == {k: knob_defaults()[k] for k in BOUNDS}
     assert v.read_directives_version(4) == v.read_directives()
     assert v.read_directives_version(1) == v1_text  # the original is untouched
     with pytest.raises(SystemExit):

@@ -10,6 +10,7 @@ from typing import Any, Literal
 from obsidian_utils import FilterLogPayload, ObsidianManager
 from config.trading_constants import BELOW_EDGE_KEY
 from orchestrator import evidence, ledger
+from orchestrator.directives import agent_directive_for_role
 
 from orchestrator.categories import normalize_category
 from orchestrator.config import (
@@ -124,6 +125,7 @@ def _ledger_market_fields(
     category = md.get("category") or md.get("triage_category")  # triage verdict is the last fallback
     return {
         **_ledger_model_fields(role, market_id, judge_fallback),
+        "market_title": md.get("market_title") or md.get("question") or md.get("title"),
         "category": category,
         "category_group": normalize_category(category),
         "end_date": md.get("end_date"),
@@ -267,5 +269,7 @@ def _dr_payload(
         "crux_table": crux_table,
         "known_unknowns": known_unknowns,
         "scout": scout,  # quick mode: the scout landscape of the broad pull; null elsewhere
+        # per-agent directive section: judge mode only (quick, full, shadow and triage shadow get null)
+        "agent_directive": agent_directive_for_role("deep_researcher", row["market_id"], directives) if mode == "judge" else None,
         **optional,  # only when set: a compound spec / category playbook (optional payload keys)
     }

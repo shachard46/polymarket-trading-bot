@@ -76,3 +76,5 @@ Raw JSON, no fences, one `complete` object:
 Judge mode adds to the JSON (required, in the same object as `markdown`; the Base Rate Movement text alone is not enough): `"prior"`, `"prior_kind"`, `"base_rate"` (+ `"base_rate_n"`, `"base_rate_source"` when not null), `"crux_verdicts"`, `"discounted_sources"` (empty list if none), `"confidence_score"`, `"confidence_reason"` and, for a compound market only, `"components"` and `"correlation"`.
 
 When `format_validation_error` is present, fix the JSON shape before resubmitting.
+
+`agent_directive`, when present, is guidance from the strategy file: follow it unless it conflicts with the rules above.

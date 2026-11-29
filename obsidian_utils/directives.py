@@ -11,9 +11,9 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from config.overseer_knobs import LEGACY_KNOBS
 from config.trading_constants import (
     F_MAX,
-    BOUNDS,
     FILTERS,
     QUICK_STAGE,
     RESEARCH_PIPELINE,
@@ -73,12 +73,17 @@ class DirectivesMixin:
         *,
         enforce_bounds: bool = True,
         meta: dict[str, Any] | None = None,
+        trials: dict[str, dict[str, Any]] | None = None,
     ) -> Path:
         """Validate an Overseer payload and install it as the next directives version.
 
         The Hub owns the bookkeeping frontmatter: ``version`` (monotonic int, previous + 1),
         ``knob_last_changed`` (knob -> version), ``last_overseer_*`` (carried over) and any
-        ``meta`` fields; whatever the Overseer put in those keys is discarded. The previous file is
+        ``meta`` fields; whatever the Overseer put in those keys is discarded. ``agent_trials`` is Hub-owned too:
+        a changed ``## Agent:`` section (not ``post_mortem``) starts a trial (``since_version`` = this version,
+        ``previous`` = the old text), a new text for an agent already in trial is rejected, running trials carry
+        over, and a restore keeps the restored version's own trials. ``trials`` (a dict, possibly empty) overrides
+        the computed value (used when a trial is dropped). The previous file is
         copied to ``.bak`` and the new one archived to ``directives_history/v{N}.md``.
 
         Raises
@@ -90,6 +95,8 @@ class DirectivesMixin:
         """
         from orchestrator.directives import (
             DirectiveBoundsError,
+            agent_sections,
+            agent_trials,
             changed_knobs,
             normalize_overseer_output,
             validate_directive_change,
@@ -120,12 +127,12 @@ class DirectivesMixin:
         except ValueError:
             old_fm = {}
         for key in ("restored_from", "restore_note", "migrated_from",
-                    "last_overseer_ledger_count", "last_overseer_at"):
+                    "last_overseer_ledger_count", "last_overseer_at", "knob_declined"):
             fm.pop(key, None)
         for key in ("research_pipeline", "quick_stage"):
             if key in old_fm:
                 fm.setdefault(key, old_fm[key])
-        for key in ("last_overseer_ledger_count", "last_overseer_at"):
+        for key in ("last_overseer_ledger_count", "last_overseer_at", "knob_declined"):
             if key in old_fm:
                 fm[key] = old_fm[key]
         klc = old_fm.get("knob_last_changed")
@@ -135,7 +142,77 @@ class DirectivesMixin:
         fm["version"] = new_version
         fm["knob_last_changed"] = klc
         fm.update(meta or {})
-        return self._install_directives(_dump_frontmatter(fm, body) + "\n", new_version)
+        new_trials = self._next_agent_trials(old, new_md, new_version, fm, trials, agent_sections, agent_trials)
+        if new_trials:
+            fm["agent_trials"] = new_trials
+        else:
+            fm.pop("agent_trials", None)
+        path = self._install_directives(_dump_frontmatter(fm, body) + "\n", new_version)
+        if not fm.get("restored_from") and trials is None:
+            running = agent_trials(old)
+            self._add_trial_hypotheses([a for a in new_trials if a not in running], new_version)
+        return path
+
+    @staticmethod
+    def _next_agent_trials(old, new_md, new_version, fm, explicit, agent_sections, agent_trials) -> dict[str, Any]:
+        """Trials of the version being written (see ``write_directives``)."""
+        from orchestrator.directives import DirectiveBoundsError  # noqa: PLC0415
+
+        if explicit is not None:
+            return {a: dict(t) for a, t in explicit.items()}
+        if fm.get("restored_from"):  # the restored document's own trials, as archived
+            return {a: dict(t) for a, t in agent_trials(_dump_frontmatter(fm, "x")).items()}
+        running = agent_trials(old)
+        old_s, new_s = agent_sections(old), agent_sections(new_md)
+        out = {a: dict(t) for a, t in running.items()}
+        for agent in sorted(set(old_s) | set(new_s)):
+            if old_s.get(agent, "") == new_s.get(agent, "") or agent == "post_mortem":
+                continue
+            if agent in running:
+                raise VaultWriteError("__system__", DirectiveBoundsError(  # type: ignore[arg-type]
+                    f"agent section '{agent}': a trial is running (since v{running[agent]['since_version']}); "
+                    "promote or drop it before a new text"))
+            out[agent] = {"since_version": new_version, "previous": old_s.get(agent, "")}
+        return out
+
+    def _add_trial_hypotheses(self, agents: list[str], version: int) -> None:
+        """Auto-add one ``arm_compare`` hypothesis per started trial (older ones for the agent are dropped)."""
+        if not agents:
+            return
+        from orchestrator import notebook as nbk  # noqa: PLC0415
+        from .schemas import Hypothesis, SliceSpec, TestSpec  # noqa: PLC0415
+
+        nb = self.read_notebook()
+        for agent in agents:
+            for h in nb.hypotheses:
+                if h.test.kind == "arm_compare" and h.test.agent == agent and h.status != "dropped":
+                    h.status = "dropped"
+                    h.notes.append(f"replaced by the trial of directives v{version}")
+            nb.hypotheses.append(Hypothesis(
+                id=nbk._next_id(nb),
+                statement=f"The new {agent} directive (trial since v{version}) gives better forecasts than the previous text.",
+                test=TestSpec(kind="arm_compare", agent=agent, slice=SliceSpec(scoring_group="full_research")),
+                created_run=f"trial_v{version}",
+            ))
+        self.write_notebook(nb)
+
+    def set_agent_trials(self, trials: dict[str, dict[str, Any]]) -> None:
+        """Replace the live (and archived) ``agent_trials`` frontmatter without a version bump (a promote)."""
+        from orchestrator.directives import directive_version  # noqa: PLC0415
+        from orchestrator.research import split_yaml_frontmatter_markdown  # noqa: PLC0415
+
+        dest = self._dirs["system"] / _DIRECTIVES_FILENAME
+        text = dest.read_text(encoding="utf-8")
+        fm, body = split_yaml_frontmatter_markdown(text)
+        if trials:
+            fm["agent_trials"] = trials
+        else:
+            fm.pop("agent_trials", None)
+        out = _dump_frontmatter(fm, body) + "\n"
+        _atomic_write_text(dest, out)
+        version = directive_version(out)
+        if (self.directives_history_dir() / f"v{version}.md").exists():
+            _atomic_write_text(self.directives_history_dir() / f"v{version}.md", out)
 
     def patch_directives_frontmatter(self, updates: dict[str, Any]) -> None:
         """Merge ``updates`` into the live directives frontmatter (no version bump)."""
@@ -270,7 +347,7 @@ def _build_seed_directives() -> str:
 
     # Build a YAML-safe representation of the FILTERS dict
     filters_yaml_lines = "\n".join(
-        f"  {key}: {FILTERS[key]}" for key in BOUNDS
+        f"  {key}: {FILTERS[key]}" for key in LEGACY_KNOBS
     )
 
     frontmatter_block = f"""\

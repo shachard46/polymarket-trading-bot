@@ -41,3 +41,5 @@ Raw JSON only, first character `{`, last `}`, no fences.
 ```
 
 If you cannot assess, set `error` to a clear message. On success `error` is JSON `null`.
+
+`agent_directive`, when present, is guidance from the strategy file: follow it unless it conflicts with the rules above.

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 
 
@@ -151,6 +151,7 @@ class ResearchFrontmatter(BaseModel):
     locale_language: Optional[str] = None  # e.g. "zh-hant"; non-English adds local-language queries
     local_queries: Optional[int] = None  # local-language searches actually run
     judge_arm: Optional[str] = None  # "one" | "two" (judge cost A/B)
+    agent_arms: Optional[dict[str, str]] = None  # {agent: "new"|"old"} for agents in an A/B directive trial (null otherwise)
     judge_model_arm: Optional[str] = None  # "deepseek" | "sonnet" | "primary" (judge MODEL A/B)
     provider: Optional[str] = None  # provider/model that actually judged (live mode; the primary after a fallback)
     model: Optional[str] = None
@@ -323,6 +324,61 @@ class DirectivesPayload(BaseModel):
 # ---------------------------------------------------------------------------
 # ObsidianManager
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Overseer notebook (hypotheses tracked across runs; numbers computed by code)
+# ---------------------------------------------------------------------------
+
+
+class SliceSpec(BaseModel):
+    scoring_group: Optional[str] = None
+    category_group: Optional[str] = None
+    q_low: Optional[float] = None
+    q_high: Optional[float] = None
+    era: Literal["current", "all"] = "current"
+    confidence_level: Optional[str] = None
+    judge_model_arm: Optional[str] = None
+    evidence_source: Optional[str] = None
+    reason: Optional[str] = None
+
+
+class TestSpec(BaseModel):
+    __test__ = False  # not a pytest class
+    kind: Literal["model_vs_market", "slice_vs_rest", "pw_toward", "pw_big_move", "arm_compare"]
+    slice: SliceSpec = Field(default_factory=SliceSpec)
+    checkpoint: Optional[Literal["1d", "3d", "7d", "14d", "pre_end"]] = None
+    agent: Optional[str] = None
+
+
+class EvidencePoint(BaseModel):
+    run_id: str
+    run_at: str
+    n_markets: int
+    n_clusters: int
+    effect: Optional[float] = None
+    ci_low: Optional[float] = None
+    ci_high: Optional[float] = None
+    effect_kind: Optional[Literal[
+        "brier_p_minus_q", "brier_q_vs_full", "brier_q_vs_rest", "toward", "big_move_share", "big_move_vs_full", "arm_diff"]] = None
+    share: Optional[float] = None  # big_move_vs_full: the slice's raw big-move share
+    baseline_share: Optional[float] = None  # ... and the full_research share it is compared with
+
+
+class Hypothesis(BaseModel):
+    id: str
+    statement: str = Field(max_length=300)
+    test: TestSpec
+    status: Literal["watching", "proposed", "accepted", "declined", "dropped"] = "watching"
+    created_run: str
+    history: list[EvidencePoint] = Field(default_factory=list)
+    owner_declined_at: Optional[str] = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class Notebook(BaseModel):
+    hypotheses: list[Hypothesis] = Field(default_factory=list)
+    runs: list[str] = Field(default_factory=list)
 
 
 def _dump_frontmatter(data: dict, body: str = "") -> str:

@@ -43,3 +43,5 @@ Your entire response MUST be the raw JSON object below. First character `{`, las
 ```
 
 If you cannot do the task at all, set `results` to `[]` and `error` to a clear message. On success `error` is JSON `null`.
+
+`agent_directive`, when present, is guidance from the strategy file: follow it unless it conflicts with the rules above.

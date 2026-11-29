@@ -22,6 +22,7 @@ from config.trading_constants import (
     MANIP,
     MIN_ORDER_USD,
 )
+from orchestrator import knobs as _kn
 from orchestrator.scraper import select_q
 from orchestrator.util import parse_ts
 
@@ -105,19 +106,19 @@ def eligibility(
     if (
         chg is not None
         and vol24 is not None
-        and abs(chg) >= MANIP["suspicious_move_min_abs_change"]
+        and abs(chg) >= _kn.get("suspicious_move")
         and vol24 < MANIP["suspicious_move_max_vol24_frac"] * liq
     ):
         return False, "suspicious_move"
     top1, top3 = _num(md.get("holder_top1")), _num(md.get("holder_top3"))
     supply = md.get("holder_basis") == "supply"
-    t1 = MANIP["concentrated_top1_supply" if supply else "concentrated_top1_share"]
-    t3 = MANIP["concentrated_top3_supply" if supply else "concentrated_top3_share"]
+    t1 = _kn.get("concentrated_top1_supply") if supply else MANIP["concentrated_top1_share"]
+    t3 = _kn.get("concentrated_top3_supply") if supply else MANIP["concentrated_top3_share"]
     # Only the supply basis can reject; top_n overstates concentration, so it is record-only.
     if supply and ((top1 is not None and top1 >= t1) or (top3 is not None and top3 >= t3)):
         return False, "concentrated"
     bid, ask = _num(md.get("yes_bid")), _num(md.get("yes_ask"))
-    if bid is not None and ask is not None and ask - bid > MANIP["wide_spread_max"]:
+    if bid is not None and ask is not None and ask - bid > _kn.get("wide_spread_max"):
         return False, "wide_spread"
     return _integrity_reject(md, liq)
 
@@ -128,7 +129,7 @@ def _integrity_reject(md: Mapping[str, Any], liq: float) -> tuple[bool, str]:
     if (
         ramp is not None
         and vol30 is not None
-        and ramp >= INTEGRITY["ramp_thin_min_move"]
+        and ramp >= _kn.get("ramp_thin_move")
         and vol30 < max(INTEGRITY["ramp_thin_min_vol_usd"], liq)
     ):
         return False, "ramp_thin"
@@ -137,7 +138,7 @@ def _integrity_reject(md: Mapping[str, Any], liq: float) -> tuple[bool, str]:
     if (
         top1 is not None
         and n_tr is not None
-        and top1 >= INTEGRITY["wallet_dom_top1_share"]
+        and top1 >= _kn.get("wallet_dominated_top1")
         and n_tr >= INTEGRITY["wallet_dom_min_trades"]
     ) or (
         n_w is not None
@@ -293,7 +294,7 @@ def register_failure(
         "next_check_at": (now + backoff_delay(fails)).isoformat(),
         "last_q": q if q is not None else last_q,
     }
-    if fails >= MAX_FAILS:
+    if fails >= int(_kn.get("max_gate_fails")):
         out["status"] = STATUS_RETIRED
     return out
 

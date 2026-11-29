@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from config.overseer_knobs import knob_defaults
 from config.trading_constants import BOUNDS, DIRECTIVE_TEXT_MAX_CHARS, FILTERS
 from obsidian_utils import ObsidianManager, VaultWriteError
 from orchestrator.directives import (
@@ -93,7 +94,7 @@ def test_structured_output_renders_and_applies(vault):
     assert list(directive_sections(text)) == ["Research Protocol", "Filter Weightings", "Risk Constraints", "Output Requirements"]
     knobs = effective_knobs(text)
     assert knobs[knob] == new
-    assert all(knobs[k] == FILTERS[k] for k in BOUNDS if k != knob)  # omitted knobs keep their value
+    assert all(knobs[k] == knob_defaults()[k] for k in BOUNDS if k != knob)  # omitted knobs keep their value
     assert "6. Check dates." in text
     # null sections keep the current text
     assert directive_sections(text)["Risk Constraints"] == directive_sections(vault.read_directives())["Risk Constraints"]
@@ -117,6 +118,8 @@ def test_structured_stub_reply_is_no_change(vault):
 def test_proposal_shows_text_diff_and_guard_blocks_bad_text(vault, monkeypatch):
     import json
 
+    monkeypatch.setattr("orchestrator.phases.p6_overseer._floor_met", lambda nb, ids: True)
+
     from orchestrator import notify, phases
     from tests.orchestrator.test_learning_loop import add_resolutions
 
@@ -131,6 +134,7 @@ def test_proposal_shows_text_diff_and_guard_blocks_bad_text(vault, monkeypatch):
 
     phases.phase6_macro_learning_loop(vault, runner=runner(rp + "\n6. See https://x.example"))
     assert not list(notify.outbox_dir(vault).glob("directive-v*.md"))
+    vault.patch_directives_frontmatter({"last_overseer_at": "2020-01-01T00:00:00+00:00"})  # a rejected run counts
     phases.phase6_macro_learning_loop(vault, runner=runner(rp + "\n6. Check dates."))
     (prop,) = notify.outbox_dir(vault).glob("directive-v*.md")
     assert "+6. Check dates." in prop.read_text()
