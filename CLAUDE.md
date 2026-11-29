@@ -44,6 +44,10 @@ Open questions the project is working toward:
 
 Deferred work: `docs/TODO.md`.
 
+## Feature workflow: blueprint first
+
+Every new feature starts as a plain-language blueprint in `docs/blueprints/` (process in its README): draft → discuss with the owner → owner approves → only then a technical execution plan (`NNN-<name>.<stage>-plan.md`), which the owner reviews before any code is written. Small bug fixes and chores don't need one.
+
 ## Commands
 
 ```bash
