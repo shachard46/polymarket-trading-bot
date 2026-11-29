@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterator
 
 from obsidian_utils import ObsidianManager
+from orchestrator.version import code_version
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +78,22 @@ def current_directive_version(vault: ObsidianManager) -> int:
         return 0
 
 
+_KIND_BY_STAGE = {
+    "gate_reject": "filter", "triage_reject": "filter",
+    "below_edge": "full", "traded": "full",
+    "offer_pending": "full", "offer_approved": "full", "offer_stale": "full",
+    "offer_declined": "full", "offer_expired": "full",
+    "shadow_research": "shadow", "triage_shadow": "shadow", "shadow_failed": "shadow",
+}
+
+
+def decision_kind(stage: str, reason: str | None = None) -> str:
+    """Which pipeline arm a ledger row belongs to: ``filter|quick|full|shadow|system``. Pure."""
+    if stage == "research_skip":
+        return "quick" if reason == "no_divergence" else "full"
+    return _KIND_BY_STAGE.get(stage, "system")
+
+
 def record(vault: ObsidianManager, market_id: str, stage: str, **fields: Any) -> dict[str, Any]:
     """Append one decision row.
 
@@ -88,6 +105,10 @@ def record(vault: ObsidianManager, market_id: str, stage: str, **fields: Any) ->
     row: dict[str, Any] = {"ts": _utc_now(), "market_id": market_id, "stage": stage}
     if "directive_version" not in fields:
         fields["directive_version"] = current_directive_version(vault)
+    if "decision_kind" not in fields:
+        fields["decision_kind"] = decision_kind(stage, fields.get("reason"))
+    if "code_version" not in fields:
+        fields["code_version"] = code_version()
     row.update(fields)
     return _append(vault, row)
 

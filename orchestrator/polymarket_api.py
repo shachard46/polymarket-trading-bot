@@ -31,6 +31,7 @@ from typing import Any, Callable
 
 import requests
 
+from orchestrator.categories import first_specific_tag
 from orchestrator.util import to_float
 
 from config.trading_constants import (
@@ -287,7 +288,11 @@ def market_row_from_gamma(raw: dict[str, Any], now: datetime | None = None) -> d
         "day_price_change": _num(raw.get("oneDayPriceChange")),
         "end_date": end.isoformat() if end else (str(end_raw) if end_raw else None),
         "days_to_resolution": _days_to_resolution(end, now) if end else None,
-        "category": raw.get("category") or (events[0].get("category") if events else None),
+        "category": (
+            raw.get("category")
+            or (events[0].get("category") if events else None)
+            or first_specific_tag(events[0].get("tags") if events else None, raw.get("tags"))
+        ),
         "event_id": str(event_id) if event_id is not None else None,
         "slug": raw.get("slug") or None,
         "event_slug": (events[0].get("slug") or None) if events else None,
@@ -517,6 +522,7 @@ def list_candidates(
         "order": "liquidityNum",
         "ascending": "false",
         "liquidity_num_min": MIN_LIQUIDITY_USD,
+        "include_tag": "true",  # keyset omits market `tags` otherwise (category fallback)
         "end_date_min": (now + timedelta(days=min_days)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "end_date_max": (now + timedelta(days=max_days)).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }

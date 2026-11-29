@@ -1,5 +1,10 @@
 {
  "id": "562802",
+ "tags": [
+  {"id": "103715", "label": "HFC", "slug": "hfc", "forceShow": false, "createdAt": "2025-05-01T00:00:00Z"},
+  {"id": "1", "label": "All", "slug": "all", "forceShow": false, "createdAt": "2023-01-01T00:00:00Z"},
+  {"id": "264", "label": "Primaries", "slug": "primaries", "forceShow": false, "createdAt": "2023-02-01T00:00:00Z"}
+ ],
  "question": "Will the Democratic Party control the House after the 2026 Midterm elections?",
  "conditionId": "0xd5d9fc47718bd553592d126b1fa5e87183d27f3936975b0c04cc0f2dec1f1bb4",
  "slug": "will-the-democratic-party-control-the-house-after-the-2026-midterm-elections",

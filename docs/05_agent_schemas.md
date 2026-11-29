@@ -121,7 +121,7 @@ The former Trade Executioner agent is removed. Phase 4 is deterministic Hub code
 ## 6. The Overseer (Strategy Optimizer)
 
 - **System Prompt:** Interpret the stats, change at most 2 knobs, in steps of at most 15%, cite the stat that justifies each change; may edit the Research Protocol text; may not touch sizing. Doing nothing is valid.
-- **Input Schema:** `{"post_mortems": "list[dict]" (<= 15), "current_directives": "string", "stats_md": "string", "failure_class_counts": "dict" (fixed classes + established `new:` tags), "candidate_failure_tags": "dict" (`{new:slug: {count, definition}}`, below threshold, not evidence), "bounds": "list[dict]"}` (`bounds` rows: `knob, current, default, min, max, max_step_frac, last_changed_version, locked`).
+- **Input Schema:** `{"post_mortems": "list[dict]" (<= 15), "current_directives": "string", "stats_md": "string", "resolved_by_kind": "dict" (`{new_since_last_run, all_time}`: resolved market counts per scoring group), "failure_class_counts": "dict" (fixed classes + established `new:` tags), "candidate_failure_tags": "dict" (`{new:slug: {count, definition}}`, below threshold, not evidence), "bounds": "list[dict]"}` (`bounds` rows: `knob, current, default, min, max, max_step_frac, last_changed_version, locked`).
 - **Output Schema:**
 
 ```json

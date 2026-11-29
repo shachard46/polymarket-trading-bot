@@ -41,15 +41,58 @@ def log_loss(preds: list[float], outcomes: list[int]) -> float:
     return total / len(preds)
 
 
+def _cluster_sums(values: list[float], clusters: list[Any] | None) -> list[tuple[float, int]]:
+    """``(sum, count)`` per cluster; with no clusters every value is its own cluster."""
+    if clusters is None:
+        return [(v, 1) for v in values]
+    acc: dict[Any, list[float]] = defaultdict(lambda: [0.0, 0])
+    for v, c in zip(values, clusters):
+        acc[c][0] += v
+        acc[c][1] += 1
+    return [(s, int(n)) for s, n in acc.values()]
+
+
+def _resampled_mean(cells: list[tuple[float, int]], rng: random.Random) -> float:
+    k = len(cells)
+    tot = cnt = 0.0
+    for _ in range(k):
+        s, n = cells[rng.randrange(k)]
+        tot += s
+        cnt += n
+    return tot / cnt
+
+
+def _ci90(draws: list[float]) -> tuple[float, float]:
+    draws.sort()
+    n = len(draws)
+    return draws[int(0.05 * n)], draws[min(int(0.95 * n), n - 1)]
+
+
 def bootstrap_diff_ci(
-    triples: list[tuple[float, float, int]], n_boot: int = 1000, seed: int = 0
+    triples: list[tuple[float, float, int]], clusters: list[Any] | None = None,
+    n_boot: int = 1000, seed: int = 0,
 ) -> tuple[float, float]:
-    """90% bootstrap CI of Brier(p) - Brier(q); negative means the model beats the market."""
+    """90% bootstrap CI of Brier(p) - Brier(q); negative means the model beats the market.
+
+    ``clusters`` (one label per triple, e.g. the event id) makes the resample draw whole clusters, so
+    sibling markets of one event do not count as independent evidence; ``None`` resamples rows.
+    """
     rng = random.Random(seed)
-    n = len(triples)
-    sq = [((p - y) ** 2 - (q - y) ** 2) for p, q, y in triples]
-    diffs = sorted(sum(sq[rng.randrange(n)] for _ in range(n)) / n for _ in range(n_boot))
-    return diffs[int(0.05 * n_boot)], diffs[min(int(0.95 * n_boot), n_boot - 1)]
+    cells = _cluster_sums([((p - y) ** 2 - (q - y) ** 2) for p, q, y in triples], clusters)
+    return _ci90([_resampled_mean(cells, rng) for _ in range(n_boot)])
+
+
+def bootstrap_two_sample_diff_ci(
+    a: list[float], b: list[float], clusters_a: list[Any] | None = None,
+    clusters_b: list[Any] | None = None, n_boot: int = 1000, seed: int = 0,
+) -> tuple[float, float]:
+    """90% CI of ``mean(a) - mean(b)``; each sample resampled on its own (by cluster when given).
+
+    Used to compare two versions on per-market values such as the paired Brier(p) - Brier(q) diff.
+    """
+    rng = random.Random(seed)
+    ca, cb = _cluster_sums(a, clusters_a), _cluster_sums(b, clusters_b)
+    return _ci90([_resampled_mean(ca, rng) - _resampled_mean(cb, rng) for _ in range(n_boot)])
 
 
 def calibration_table(triples: list[tuple[float, float, int]]) -> list[dict[str, Any]]:

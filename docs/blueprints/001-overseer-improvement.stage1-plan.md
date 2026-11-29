@@ -1,8 +1,8 @@
 # 001 Stage 1 execution plan: clean data
 
-Blueprint: [001-overseer-improvement.md](001-overseer-improvement.md), stage 1. Status: **draft, waiting for owner review**.
+Blueprint: [001-overseer-improvement.md](001-overseer-improvement.md), stage 1. Status: **approved 2026-11-29**, in progress.
 
-Base: the scout_v1 quick stage (built, tested, not yet committed) is committed on its own first.
+Base: the scout_v1 quick stage, committed on its own first (e1a4d98).
 
 ## Field names (contract between the two work packages)
 

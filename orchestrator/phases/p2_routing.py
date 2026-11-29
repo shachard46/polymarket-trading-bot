@@ -13,6 +13,7 @@ from orchestrator import gate, ledger, polymarket_api, scraper
 from orchestrator.config import gate_budget, triage_budget
 from orchestrator.directives import extract_filter_directives
 from orchestrator.phases.agent_call import flag_inactive, run_structured_or_flag
+from orchestrator.categories import normalize_category
 from orchestrator.phases.common import (
     _ledger_market_fields,
     _ledger_model_fields,
@@ -373,6 +374,8 @@ def _rank_and_triage(
             if triage is None:
                 continue
             md["manipulation_risk"] = triage.get("manipulation_risk") or "unknown"
+            if triage.get("category"):
+                md["triage_category"] = triage["category"]
             fields = _ledger_market_fields(md)
             high = triage.get("manipulation_risk") == "high"
             if high or not triage.get("researchable"):
@@ -392,7 +395,8 @@ def _rank_and_triage(
                     reason=reason, q=q,
                     **({"manipulation_reason": triage.get("manipulation_reason")} if high else {}),
                     **{**fields, **_ledger_model_fields("triage"),
-                       "category": triage.get("category") or fields["category"]},
+                       "category": triage.get("category") or fields["category"],
+                       "category_group": normalize_category(triage.get("category") or fields["category"])},
                 )
                 continue
             researchable.append((sc, market, prior, {**base, "triage": triage}))

@@ -209,6 +209,7 @@ def _phase4_queue(
                     "p_high": _as_float(fm.get("p_high")),
                     "evidence_source": fm.get("evidence_source"),
                     "evidence_fallback": fm.get("evidence_fallback"),
+                    **({"q_research": _as_float(fm.get("q_at_research"))} if _as_float(fm.get("q_at_research")) is not None else {}),
                     **{k: fm.get(k) for k in _CRUX_KEYS if fm.get(k) is not None},
                     "market_data": _carry_filter_signals(
                         fresh.market_data, vault.read_filter_log(market_id)
@@ -345,9 +346,7 @@ def _persist_trade(
             vault,
             market_id,
             "below_edge" if below else "traded",
-            reason=(
-                "low_confidence" if allocation.get("binding_cap") == "low_confidence" else "below_edge_threshold"
-            ) if below else None,
+            reason=below_reason(allocation) if below else None,
             q=q,
             p=row["p_value"],
             p_low=row.get("p_low"),
@@ -363,11 +362,34 @@ def _persist_trade(
             **{k: row[k] for k in _CRUX_KEYS if row.get(k) is not None},
             lam=allocation.get("lam"),
             min_edge=allocation.get("min_edge"),
+            **({"q_research": row["q_research"]} if row.get("q_research") is not None else {}),
             **_ledger_market_fields(
                 market_data, role="deep_researcher", market_id=market_id,
                 judge_fallback=judge_model.FALLBACK_FLAG in (row.get("pipeline_flags") or []),
             ),
         )
+
+
+_BELOW_REASON_BY_CAP = {
+    None: "below_edge_threshold",
+    "min_edge": "below_edge_threshold",
+    "low_confidence": "low_confidence",
+    "kelly_nonpositive": "kelly_nonpositive",
+    "kelly": "kelly_nonpositive",  # zero allocation bound by the Kelly term
+    "min_order": "min_order",
+    "event": "event_cap",
+    "total": "total_cap",
+    "liquidity": "liquidity_cap",
+    "f_max": "f_max_cap",
+}
+
+
+def below_reason(allocation: dict[str, Any]) -> str:
+    """Ledger ``reason`` of a no-bet allocation, from the skill's ``binding_cap``. Unknown cap raises."""
+    cap = allocation.get("binding_cap")
+    if cap not in _BELOW_REASON_BY_CAP:
+        raise ValueError(f"unknown binding_cap: {cap!r}")
+    return _BELOW_REASON_BY_CAP[cap]
 
 
 def _edge_sign_side(

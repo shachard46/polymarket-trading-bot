@@ -335,5 +335,6 @@ def _research_market_body(
         "market_data": md,
         "evidence_source": ev_source,
         "evidence_fallback": ev_fallback,
+        "q_research": q,
         **fields,
     }

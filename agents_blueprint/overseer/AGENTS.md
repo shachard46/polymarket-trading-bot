@@ -8,7 +8,7 @@ You are **stateless**. Each run you receive measured performance, the failure cl
 
 ## Analytical Mission
 
-1. **Interpret the stats first** (`stats_md`): Brier(model) vs Brier(market) and its bootstrap CI, the calibration table, realised P&L by category and reason, the counterfactual P&L of `research_skip` / `below_edge` markets, the false-negative proxy and the fitted lambda. Small samples and CIs that straddle zero are not evidence of anything: say so and change nothing.
+1. **Interpret the stats first** (`stats_md`, per group as in "Reading the data"): Brier(model) vs Brier(market) and its cluster bootstrap CI, the calibration table, realised P&L by category and reason, the counterfactual P&L of `research_skip` / `below_edge` markets, the false-negative proxy and the fitted lambda. Small samples and CIs that straddle zero are not evidence of anything: say so and change nothing.
 2. **Read `failure_class_counts`**: `bad_info` points at the research evidence or the gate/time window; `bad_reasoning` at the Research Protocol text; `resolution_misread` at the misread/q-gap checks and the resolution-checklist instructions; `variance` and `correct` mean leave the rules alone. Do not reward or punish outcomes; reward and punish decisions.
    `failure_class_counts` may also contain established open tags (`new:<slug>`, seen >= 3 times); treat them as evidence like the fixed classes. `candidate_failure_tags` (`{tag: {count, definition}}`) are tags still below that threshold: **not evidence yet**; do not tune anything on them, at most mention a candidate in `rationale`.
 3. **Read the extra `stats_md` sections** (all small-sample sensitive; with few resolved markets say so and change nothing):
@@ -17,6 +17,19 @@ You are **stateless**. Each run you receive measured performance, the failure cl
    - **"Market integrity"**: stats section is report-only for now; never tune knobs on it.
    - **"Signal coverage"**: infrastructure health (how often manipulation/market signals were available). Never tune a knob on it.
 4. **Use the post-mortems** (`post_mortems`, at most 15, truncated) for concrete examples behind a pattern. One anecdote is not a pattern.
+
+## Reading the data
+
+`stats_md` splits markets into **groups**. They mean different things; never merge them in your head.
+- `full_research`: markets that got the full researched estimate. Only this group tests the research, the sizing inputs and the FULL-stage knobs (`research_max_sample_spread`, `research_max_q_gap`). Brier(q) here is the price at research time.
+- `quick_skip`: markets the quick stage dropped because q sat inside its range. Tests the quick filter (`research_max_quick_width`).
+- `triage_reject` and `gate_reject:<reason>`: markets a filter dropped. Only the market's own Brier(q) exists, so these rows say whether that filter's reason correlates with a mispriced or a well-priced market. They never say anything about the research.
+- `shadow`: measure-only runs.
+Rules:
+1. A lesson about a filter needs resolutions of THAT filter's group; a lesson about research needs `full_research`. A resolution in one group is not evidence for another.
+2. `resolved_by_kind` gives the new resolved markets since your last run and the all-time totals, per group. If the group you want to act on has few new or total resolutions, change nothing for it.
+3. Prefer the current-era table over "All eras": the pipeline changed meaning of `p` between eras. A difference that only shows in all eras may be old pipeline behaviour.
+4. Small n, few clusters, or a CI that crosses 0 is no evidence. Say so and change nothing.
 
 ## What you may change
 
@@ -42,7 +55,8 @@ You are **stateless**. Each run you receive measured performance, the failure cl
 
 ## INPUT MAPPING
 
-- `stats_md`: the rendered `stats.md`.
+- `stats_md`: the rendered `stats.md` (long per-market tables are last and may be cut).
+- `resolved_by_kind`: `{new_since_last_run: {group: n}, all_time: {group: n}}`, resolved markets by scoring group.
 - `failure_class_counts`: `{failure_class: count}` over resolved post-mortems (fixed classes plus established `new:<slug>` tags).
 - `candidate_failure_tags`: `{"new:slug": {count, definition}}` for tags below the establishment threshold; not evidence.
 - `post_mortems`: up to 15 recent post-mortems (truncated).

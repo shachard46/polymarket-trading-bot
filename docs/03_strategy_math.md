@@ -28,6 +28,8 @@ so the edge gate $p_s-c\ge$ `MIN_EDGE` already guarantees $f^*>0$.
 $$\text{alloc}=\max\Big(0,\min\big(fB,\ 0.10B,\ 0.05L,\ 0.15B-\text{exp}_{event},\ 0.60B-\text{exp}_{total}\big)\Big)$$
 Below `MIN_ORDER_USD` (5) the allocation is 0. `binding_cap` reports the smallest term. Shares $=\text{alloc}/c$.
 
+`binding_cap` values and the ledger `below_edge` `reason` they map to (`p4_execution.below_reason`): `None` or `min_edge` -> `below_edge_threshold`; `low_confidence` -> `low_confidence`; `kelly` / `kelly_nonpositive` -> `kelly_nonpositive`; `min_order` -> `min_order`; `event` -> `event_cap`; `total` -> `total_cap`; `liquidity` -> `liquidity_cap`; `f_max` -> `f_max_cap`. Any other value raises.
+
 ## Step 5: Time
 $D$ does not affect size. The skill returns informational `edge_per_day = edge / max(D,1)`. The gate (caller) uses `MIN_DAYS_TO_RESOLUTION = 7` and `MAX_DAYS_TO_RESOLUTION = 60`.
 

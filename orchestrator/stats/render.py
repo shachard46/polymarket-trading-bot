@@ -11,6 +11,10 @@ from orchestrator import ledger
 from orchestrator.stats.calc import bootstrap_diff_ci, brier, calibration_table, log_loss
 from orchestrator.stats.groups import (
     _COUNTERFACTUAL_STAGES,
+    brier_by_category_group,
+    brier_by_era,
+    model_vs_market,
+    scored_items,
     brier_by_evidence_source,
     brier_by_judge_arm,
     brier_by_judge_model_arm,
@@ -41,7 +45,8 @@ def compute_stats(
 ) -> dict[str, Any]:
     """Every statistic over ``rows`` (ledger rows, scanned once by the caller) and LLM ``usage`` rows."""
     res = resolutions(rows)
-    triples = scored_triples(rows)
+    items = scored_items(rows)
+    triples = [t[:3] for t in items]
     out: dict[str, Any] = {"n_resolved": len(res), "n_scored": len(triples)}
     if triples:
         ps = [t[0] for t in triples]
@@ -53,8 +58,11 @@ def compute_stats(
             logloss_p=log_loss(ps, ys),
             logloss_q=log_loss(qs, ys),
             brier_diff=brier(ps, ys) - brier(qs, ys),
-            brier_diff_ci=bootstrap_diff_ci(triples),
+            brier_diff_ci=bootstrap_diff_ci(triples, [t[3] for t in items]),
         )
+    out["model_vs_market"] = model_vs_market(rows)
+    out["brier_by_era"] = brier_by_era(rows)
+    out["brier_by_category_group"] = brier_by_category_group(rows)
     out["brier_shadow"] = brier_shadow(rows)
     out["triage_shadow"] = triage_shadow_stats(rows)
     out["signal_coverage"] = signal_coverage_stats(rows)
@@ -99,30 +107,46 @@ def _tax_desc() -> str:
     return f"annual_offset: {int(TAX * 100)}% of net gains per calendar year, losses offset within the year"
 
 
+def _mvm_table(stats_by_group: dict[str, Any]) -> list[str]:
+    L = ["| group | n markets | n clusters | n with p | Brier(p) | Brier(q) | Brier(p) - Brier(q) [90% cluster CI] |",
+         "|---|---|---|---|---|---|---|"]
+    for g, v in stats_by_group.items():
+        if v["ci"] is None:
+            diff = "n/a"
+        else:
+            diff = f"{_fmt(v['diff'])} [{_fmt(v['ci'][0])}, {_fmt(v['ci'][1])}]"
+        bq = v["brier_q"] if v["brier_q_p"] is None else v["brier_q_p"]
+        L.append(f"| {g} | {v['n']} | {v['clusters']} | {v['n_p']} | {_fmt(v['brier_p'])} | {_fmt(bq)} | {diff} |")
+    return L
+
+
 def _render_model_vs_market(s: dict[str, Any]) -> list[str]:
+    mvm = s.get("model_vs_market") or {"current_era": None, "current": {}, "all": {}}
     L = [
         "# Stats",
         "",
         f"_Generated {datetime.now(tz=timezone.utc).isoformat()}_",
         "",
-        f"Resolved markets: **{s['n_resolved']}** (scored with p and q: {s['n_scored']})",
+        f"Resolved markets: **{s['n_resolved']}** (full-research markets scored with p and q: {s['n_scored']})",
         "",
         "## Model vs market",
         "",
+        "Groups mean different things: `full_research` is the researched estimate (the only group that tests the "
+        "research); `quick_skip` is the memory/scout quick estimate; `triage_reject` and `gate_reject:<reason>` are "
+        "markets a filter dropped (only Brier(q) is available, so these rows test the filter, not the research); "
+        "`shadow` is measure-only. One market counts once per group (its latest row by time, before resolution); "
+        "for full research Brier(q) uses the price at research time. Brier(q) is taken on the same markets as Brier(p) "
+        "where a group has p. CIs resample whole events (siblings are not independent). Negative = model better.",
+        "",
     ]
+    cur = mvm["current_era"]
+    L += [f"### Current era: {cur}" if cur else "### Current era: none yet", ""]
+    L += _mvm_table(mvm["current"]) if mvm["current"] else ["No resolved markets in the current era yet."]
+    L += ["", "### All eras", ""]
+    L += _mvm_table(mvm["all"]) if mvm["all"] else ["No resolved markets yet."]
     if "brier_p" in s:
-        lo, hi = s["brier_diff_ci"]
-        L += [
-            "| metric | model (p) | market (q) |",
-            "|---|---|---|",
-            f"| Brier | {_fmt(s['brier_p'])} | {_fmt(s['brier_q'])} |",
-            f"| Log-loss | {_fmt(s['logloss_p'])} | {_fmt(s['logloss_q'])} |",
-            "",
-            f"Brier(p) - Brier(q) = {_fmt(s['brier_diff'])}, bootstrap 90% CI [{_fmt(lo)}, {_fmt(hi)}] "
-            "(negative = model better).",
-        ]
-    else:
-        L.append("No resolved markets with both p and q yet.")
+        L += ["", f"Full research, all eras: Brier(p) {_fmt(s['brier_p'])} vs Brier(q) {_fmt(s['brier_q'])}; "
+              f"log-loss p {_fmt(s['logloss_p'])} vs q {_fmt(s['logloss_q'])}."]
     return L
 
 
@@ -320,8 +344,6 @@ def _render_cost(s: dict[str, Any]) -> list[str]:
     L += [f"| {k} | {v:.4f} | {think.get(k, 0)} |" for k, v in c["by_role"].items()]
     L += ["", "### Cost by model", "", "| model | cost USD |", "|---|---|"]
     L += [f"| {k} | {v:.4f} |" for k, v in c["by_model"].items()]
-    L += ["", "### Cost per researched market", "", "| market | cost USD |", "|---|---|"]
-    L += [f"| {k} | {v:.4f} |" for k, v in sorted(c["by_market"].items(), key=lambda kv: -kv[1])]
     L += ["", "### Brier per dollar (by model)", "",
           "| model | n scored | Brier(p) - Brier(q) | cost per scored market USD |", "|---|---|---|---|"]
     for m, (n, diff, cpm) in c["brier_per_dollar"].items():
@@ -329,6 +351,15 @@ def _render_cost(s: dict[str, Any]) -> list[str]:
     L += ["", f"Rows with unknown price: {c['n_unknown']}."]
     L += [f"- price missing for {m}" for m in c["missing_models"]]
     return L + [""]
+
+
+def _render_cost_per_market(s: dict[str, Any]) -> list[str]:
+    """Long per-market table: rendered last so a size cap drops it first."""
+    c = s.get("cost")
+    if not c or not c["n_calls"]:
+        return []
+    L = ["", "## Cost per researched market", "", "| market | cost USD |", "|---|---|"]
+    return L + [f"| {k} | {v:.4f} |" for k, v in sorted(c["by_market"].items(), key=lambda kv: -kv[1])] + [""]
 
 
 def _render_web_filter(s: dict[str, Any]) -> list[str]:
@@ -349,6 +380,8 @@ def _render_web_filter(s: dict[str, Any]) -> list[str]:
 
 def render_stats(s: dict[str, Any]) -> str:
     L = _render_model_vs_market(s)
+    L += _render_brier_by(s, "pipeline era (full research)", "era", "brier_by_era")
+    L += _render_brier_by(s, "category group (full research)", "category_group", "brier_by_category_group")
     L += _render_brier_by(s, "evidence source", "evidence_source", "brier_by_evidence_source")
     L += _render_judge_arms(s)
     L += _render_judge_model_arms(s)
@@ -361,7 +394,7 @@ def render_stats(s: dict[str, Any]) -> str:
         _render_shadow, _render_signal_coverage, _render_triage_shadow,
         _render_gate_flags, _render_integrity, _render_offers, _render_calibration,
         _render_pnl, _render_counterfactual, _render_false_negative_and_lambda, _render_cost,
-        _render_web_filter,
+        _render_web_filter, _render_cost_per_market,
     ):
         L += section(s)
     return "\n".join(L)

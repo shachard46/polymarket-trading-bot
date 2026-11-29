@@ -33,7 +33,7 @@ from orchestrator.phases.common import log
 from orchestrator.runner import AgentRunner, spawn_agent
 
 PHASE6_MAX_POST_MORTEMS = 15
-PHASE6_MAX_STATS_CHARS = 12 * 1024
+OVERSEER_STATS_MAX_CHARS = 120_000  # stats.md is cut here; dropped ## sections are logged at WARNING
 PHASE6_MAX_POST_MORTEM_CHARS = 5 * 1024
 PHASE6_MAX_TOTAL_CHARS = 90 * 1024
 
@@ -59,6 +59,42 @@ def _bounded_post_mortems(vault: ObsidianManager) -> list[dict[str, Any]]:
             dropped,
         )
     return batch
+
+
+def _cap_stats(stats_md: str) -> str:
+    """``stats_md`` cut at ``OVERSEER_STATS_MAX_CHARS``; the dropped ``## `` sections are named in a WARNING."""
+    if len(stats_md) <= OVERSEER_STATS_MAX_CHARS:
+        return stats_md
+    cut = stats_md[:OVERSEER_STATS_MAX_CHARS]
+    heads = [(m.start(), m.group(1).strip()) for m in re.finditer(r"^## (.+)$", stats_md, flags=re.M)]
+    ends = [h[0] for h in heads[1:]] + [len(stats_md)]
+    dropped = []
+    for (start, name), end in zip(heads, ends):
+        if start >= len(cut):
+            dropped.append(name)
+        elif end > len(cut):
+            dropped.append(f"{name} (truncated)")
+    log.warning("[PHASE 6] stats_md is %d chars, cap %d: dropped/truncated sections: %s",
+                len(stats_md), OVERSEER_STATS_MAX_CHARS, ", ".join(dropped) or "(none named)")
+    return cut
+
+
+def _resolved_by_kind(rows: list[dict[str, Any]], order: list[str], last_count: int) -> dict[str, Any]:
+    """Resolved markets by scoring group: new since the last Overseer run, and all time.
+
+    The ledger is append-only, so ``order`` (markets by first resolution) after the first ``last_count``
+    entries are the new ones.
+    """
+    kind = stats.market_groups(rows)
+    new = order[last_count:] if last_count < len(order) else []
+
+    def count(ids: list[str]) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for m in ids:
+            out[kind.get(m, "system")] = out.get(kind.get(m, "system"), 0) + 1
+        return dict(sorted(out.items()))
+
+    return {"new_since_last_run": count(new), "all_time": count(order)}
 
 
 def _directives_frontmatter(vault: ObsidianManager) -> dict[str, Any]:
@@ -115,11 +151,22 @@ def _auto_revert_if_worse(vault: ObsidianManager, rows: list[dict[str, Any]]) ->
     n_prev, b_prev = by_version.get(previous, (0, 0.0))
     if n_cur < AUTO_REVERT_MIN_SCORED or n_prev < AUTO_REVERT_MIN_SCORED:
         return False
-    if b_cur - b_prev <= AUTO_REVERT_BRIER_WORSE_BY:
+    # Compare the paired diff Brier(p) - Brier(q) per version (full research only): it cancels the market
+    # difficulty of the period. Revert only when worse by > AUTO_REVERT_BRIER_WORSE_BY AND the CI excludes 0.
+    diffs = stats.diffs_by_directive_version(rows)
+    (d_cur, c_cur), (d_prev, c_prev) = diffs[current], diffs[previous]
+    gap = sum(d_cur) / len(d_cur) - sum(d_prev) / len(d_prev)
+    if gap <= AUTO_REVERT_BRIER_WORSE_BY:
+        return False
+    lo, hi = stats.bootstrap_two_sample_diff_ci(d_cur, d_prev, c_cur, c_prev)
+    if lo <= 0:
+        log.info("[PHASE 6] v%d is worse than v%d by %.4f but the 90%% CI [%.4f, %.4f] includes 0: no revert",
+                 current, previous, gap, lo, hi)
         return False
     reason = (
-        f"auto-revert: v{current} Brier {b_cur:.4f} (n={n_cur}) is worse than "
-        f"v{previous} {b_prev:.4f} (n={n_prev}) by more than {AUTO_REVERT_BRIER_WORSE_BY}"
+        f"auto-revert: v{current} (n={n_cur}) is worse than v{previous} (n={n_prev}) on the paired "
+        f"Brier(p) - Brier(q) by {gap:.4f} (> {AUTO_REVERT_BRIER_WORSE_BY}, 90% cluster CI [{lo:.4f}, {hi:.4f}] "
+        f"excludes 0); model Brier {b_cur:.4f} vs {b_prev:.4f}"
     )
     new_version = vault.restore_directives(previous, reason)
     vault.patch_directives_frontmatter({"last_overseer_at": datetime.now(timezone.utc).isoformat()})
@@ -150,7 +197,11 @@ def phase6_macro_learning_loop(
     if last_at is not None and (now - last_at).total_seconds() < OVERSEER_INTERVAL_SEC:
         log.info("[PHASE 6] skipped: last Overseer run %s is under the minimum interval", last_at)
         return
-    n_resolved = sum(1 for r in rows if r.get("stage") == ledger.RESOLUTION_STAGE)
+    # Unique resolved markets (a market with several resolution rows counts once). The count is stored under
+    # the old key; a count written by the previous row-counting code is >= the unique count, so migrating
+    # never triggers a spurious run.
+    resolved_order = stats.resolved_markets_in_order(rows)
+    n_resolved = len(resolved_order)
     try:
         last_count = int(fm.get("last_overseer_ledger_count") or 0)
     except (TypeError, ValueError):
@@ -176,7 +227,8 @@ def phase6_macro_learning_loop(
     payload = {
         "post_mortems": _bounded_post_mortems(vault),
         "current_directives": current,
-        "stats_md": stats_md[:PHASE6_MAX_STATS_CHARS],
+        "stats_md": _cap_stats(stats_md),
+        "resolved_by_kind": _resolved_by_kind(rows, resolved_order, last_count),
         "failure_class_counts": class_counts,
         "candidate_failure_tags": candidate_tags,
         "bounds": _bounds_payload(vault, current),

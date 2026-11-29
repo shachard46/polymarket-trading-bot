@@ -11,6 +11,7 @@ from obsidian_utils import FilterLogPayload, ObsidianManager
 from config.trading_constants import BELOW_EDGE_KEY
 from orchestrator import evidence, ledger
 
+from orchestrator.categories import normalize_category
 from orchestrator.config import (
     RUNNER_MODE_LIVE,
     runner_mode,
@@ -120,9 +121,11 @@ def _ledger_market_fields(
 ) -> dict[str, Any]:
     """Market-derived ledger fields plus the runner backend (and model/provider when ``role`` is given)."""
     md = market_data or {}
+    category = md.get("category") or md.get("triage_category")  # triage verdict is the last fallback
     return {
         **_ledger_model_fields(role, market_id, judge_fallback),
-        "category": md.get("category"),
+        "category": category,
+        "category_group": normalize_category(category),
         "end_date": md.get("end_date"),
         "event_id": md.get("event_id"),
         "volume_24h": md.get("volume_24h"),
@@ -160,6 +163,9 @@ def _carry_filter_signals(
     """Copy the filter record's triage verdict and integrity score/flags into ``market_data`` (in place)."""
     if market_data.get("manipulation_risk") not in _MANIP_LEVELS:
         market_data["manipulation_risk"] = _filter_manipulation_risk(filter_record)
+    triage = (filter_record or {}).get("triage")
+    if isinstance(triage, dict) and triage.get("category") and not market_data.get("triage_category"):
+        market_data["triage_category"] = triage["category"]
     integ = (filter_record or {}).get("integrity")
     if isinstance(integ, dict):
         for key in ("score", "flags"):
