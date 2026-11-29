@@ -67,6 +67,7 @@ def _no_integrity_network(monkeypatch):
 def _no_brave(monkeypatch):
     """No test reaches Brave: the web arm uses the gemini path unless a test opts in."""
     monkeypatch.delenv("BRAVE_API_KEY", raising=False)
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
     monkeypatch.delenv("PMBOT_WEB_BACKEND", raising=False)
 
 

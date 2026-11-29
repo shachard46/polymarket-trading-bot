@@ -187,6 +187,13 @@ BRAVE_QUERY_WORKERS = 4             # queries searched in parallel
 BRAVE_MAX_RETRIES = 3               # retries of one Brave request after HTTP 429
 BRAVE_BACKOFF_CAP_SEC = 10.0        # longest single wait after a 429
 BRAVE_USER_AGENT = "pmbot-research/1.0"
+# Firecrawl web backend (search + scraped markdown in one call; billed per result, so limit = BRAVE_FETCH_PAGES).
+FIRECRAWL_RESULTS_PER_QUERY = 5     # search `limit`: each result is scraped, so this equals the pages read per query
+FIRECRAWL_SEARCH_TIMEOUT_SEC = 75   # HTTP timeout of one search+scrape request (the API's own timeout is 60 s)
+FIRECRAWL_API_TIMEOUT_MS = 60_000   # `timeout` sent in the request body
+FIRECRAWL_PAGE_MAX_CHARS = 500_000  # markdown kept per page before the BRAVE_PAGE_TEXT_CHARS cut
+FIRECRAWL_MAX_RETRIES = 3           # retries of one request after HTTP 429 / 5xx
+FIRECRAWL_BACKOFF_CAP_SEC = 20.0    # longest single wait between retries
 GEMINI_QUERY_WORKERS = 4            # gemini backend: one web_searcher call per query, this many in parallel
 
 # Confidence (conf_v1): the code-scored level is a property of the evidence (never of q); it drives sizing.

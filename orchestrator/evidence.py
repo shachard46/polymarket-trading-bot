@@ -26,7 +26,7 @@ from config.trading_constants import (
     SONNET_ARM_WEB_EFFORT,
     SONNET_ARM_WEB_MAX_USES,
 )
-from orchestrator import brave_search, config
+from orchestrator import brave_search, config, firecrawl_search
 from orchestrator.aiq_bundle import fetch_research_bundle_cached, normalize_query
 from orchestrator.config import MAX_FORMAT_RETRIES, RESEARCH_DATA_MAX_CHARS
 from orchestrator.util import truncate_lines
@@ -173,26 +173,26 @@ def fetch_web_rows(
 ) -> list[dict[str, Any]]:
     """Web evidence rows for ``queries`` (aligned to the input, never raises except ``InfraUnavailable``).
 
-    Backend (``config.web_backend()``): Brave search + page fetch + ``web_extractor``, or the gemini
-    ``web_searcher`` (one query per call, in parallel). A query whose Brave path errors falls back to gemini.
-    ``locale`` (``{"country", "language"}``, local-language queries) is passed to Brave only.
+    Backend (``config.web_backend()``): Firecrawl search+scrape or Brave search + page fetch, each followed by the
+    ``web_extractor``, or the gemini ``web_searcher`` (one query per call, in parallel). A query whose Firecrawl /
+    Brave path errors falls back to gemini. ``locale`` (``{"country", "language"}``, local-language queries) is passed
+    to Firecrawl / Brave only.
     Sonnet-arm markets (live) first try the web_searcher under the sonnet model (:func:`_sonnet_rows`), instead of Brave.
     """
     sonnet = _sonnet_rows(runner, market_id, queries, today)
     if sonnet is not None:
         _log_pages(market_id, "sonnet", sonnet)
         return sonnet
-    if config.web_backend() == config.WEB_BACKEND_BRAVE:
-        rows = (
-            _brave_rows(runner, market_id, queries, today, locale) if locale
-            else _brave_rows(runner, market_id, queries, today)
-        )
-        backends = [config.WEB_BACKEND_BRAVE] * len(rows)
+    primary = config.web_backend()
+    if primary in (config.WEB_BACKEND_BRAVE, config.WEB_BACKEND_FIRECRAWL):
+        rows_fn = _brave_rows if primary == config.WEB_BACKEND_BRAVE else _firecrawl_rows
+        rows = rows_fn(runner, market_id, queries, today, locale) if locale else rows_fn(runner, market_id, queries, today)
+        backends = [primary] * len(rows)
         failed = [i for i, r in enumerate(rows) if r.get("error")]
         if failed:
             log.warning(
-                "[WEB-FALLBACK] %s: brave path failed for %d/%d queries (%s); using gemini web_searcher",
-                market_id, len(failed), len(queries), _failure_reasons([rows[i] for i in failed]),
+                "[WEB-FALLBACK] %s: %s path failed for %d/%d queries (%s); using gemini web_searcher",
+                market_id, primary, len(failed), len(queries), _failure_reasons([rows[i] for i in failed]),
             )
             fallback = _gemini_rows(runner, market_id, [queries[i] for i in failed], today)
             for i, r in zip(failed, fallback):
@@ -255,24 +255,25 @@ def _clean_not_found(rows: list[dict[str, Any]]) -> bool:
 
 
 def _failure_reasons(rows: list[dict[str, Any]]) -> str:
-    """The distinct real errors behind failed Brave-path rows, tagged by stage (search = Brave itself, else the extractor)."""
+    """The distinct real errors behind failed search-path rows, tagged by stage (search = Brave / Firecrawl, else the extractor)."""
     seen: dict[str, int] = {}
     for r in rows:
         err = str(r.get("error") or "unknown").strip()
-        stage = "search" if err.startswith("brave") else "extractor"
+        stage = "search" if err.startswith(("brave", "firecrawl")) else "extractor"
         key = f"{stage}: {err[:160]}"
         seen[key] = seen.get(key, 0) + 1
     return "; ".join(f"{k} x{n}" if n > 1 else k for k, n in seen.items())
 
 
 def _backend_label(backends: list[str]) -> str:
-    """``brave``, ``gemini``, or ``brave+gemini(fallback=N)`` when some rows were replaced by the gemini fallback."""
+    """``brave`` / ``firecrawl`` / ``gemini``, or ``<primary>+gemini(fallback=N)`` when some rows were replaced by the fallback."""
     n_gemini = sum(1 for b in backends if b == config.WEB_BACKEND_GEMINI)
+    primary = next((b for b in backends if b != config.WEB_BACKEND_GEMINI), config.WEB_BACKEND_BRAVE)
     if n_gemini == 0:
-        return config.WEB_BACKEND_BRAVE
+        return primary
     if n_gemini == len(backends):
         return config.WEB_BACKEND_GEMINI
-    return f"{config.WEB_BACKEND_BRAVE}+{config.WEB_BACKEND_GEMINI}(fallback={n_gemini})"
+    return f"{primary}+{config.WEB_BACKEND_GEMINI}(fallback={n_gemini})"
 
 
 def _count_urls(text: str) -> int:
@@ -431,12 +432,13 @@ def _fetch_web_rows_once(
 # ---- Brave backend --------------------------------------------------------------------------------
 
 BRAVE_MODEL = "brave+web_extractor"
+FIRECRAWL_MODEL = "firecrawl+web_extractor"
 PAGES_KEY = "pages"  # in-memory only: [{url, text}] the extractor read for this row
 _UNKNOWN_DATE_TAIL_RE = re.compile(r"\|\s*unknown\s*$", re.IGNORECASE)
 
 
 def _fill_dates(text: str, ages: dict[str, str]) -> str:
-    """Replace a trailing ``| unknown`` date with Brave's page_age for that line's URL, when it has one."""
+    """Replace a trailing ``| unknown`` date with the search backend's page_age for that line's URL, when it has one."""
     out = []
     for line in text.splitlines():
         m = _URL_RE.search(line)
@@ -459,21 +461,21 @@ def _log_page_diagnostics(market_id: str, query: str, pages: list[Any]) -> None:
     )
 
 
-def _brave_one(
+def _pages_one(
     runner: Callable[[str, dict[str, Any]], Any], market_id: str, query: str, today: str,
-    locale: dict[str, Any] | None = None,
+    locale: dict[str, Any] | None, *, search_pages: Callable[..., list[Any]], error_cls: type[Exception],
+    prefix: str, model: str,
 ) -> dict[str, Any]:
+    """Search backend -> pages -> ``web_extractor`` -> citation guard (retrieved URLs = the pages handed over)."""
     try:
         if locale:
-            pages = brave_search.search_pages(
-                query, country=locale.get("country"), search_lang=locale.get("language")
-            )
+            pages = search_pages(query, country=locale.get("country"), search_lang=locale.get("language"))
         else:
-            pages = brave_search.search_pages(query)
-    except brave_search.BraveError as exc:
-        return {"query": query, "research_data": "", "error": f"brave: {exc}"}
+            pages = search_pages(query)
+    except error_cls as exc:
+        return {"query": query, "research_data": "", "error": f"{prefix}: {exc}"}
     except Exception as exc:  # noqa: BLE001 - any search/fetch bug must fall back, not abort the tick
-        return {"query": query, "research_data": "", "error": f"brave failed: {exc}"}
+        return {"query": query, "research_data": "", "error": f"{prefix} failed: {exc}"}
     if not pages:
         return {"query": query, "research_data": NOT_FOUND, "error": None}
     payload = {
@@ -492,7 +494,7 @@ def _brave_one(
     row["research_data"] = _fill_dates(row["research_data"], ages)
     # the pages handed to the extractor are exactly the retrieved set: airtight citation guard
     (row,), counts = filter_rows([row], [p.url for p in pages], strict=True)
-    _record_filter(market_id, BRAVE_MODEL, counts)
+    _record_filter(market_id, model, counts)
     if counts.kept == 0:
         _log_page_diagnostics(market_id, query, pages)
         # NOT_FOUND is the extractor finding nothing relevant on the pages (not a guard drop): say so.
@@ -503,6 +505,35 @@ def _brave_one(
     return {**row, PAGES_KEY: page_texts}
 
 
+def _brave_one(
+    runner: Callable[[str, dict[str, Any]], Any], market_id: str, query: str, today: str,
+    locale: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return _pages_one(
+        runner, market_id, query, today, locale, search_pages=brave_search.search_pages,
+        error_cls=brave_search.BraveError, prefix="brave", model=BRAVE_MODEL,
+    )
+
+
+def _firecrawl_one(
+    runner: Callable[[str, dict[str, Any]], Any], market_id: str, query: str, today: str,
+    locale: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return _pages_one(
+        runner, market_id, query, today, locale, search_pages=firecrawl_search.search_pages,
+        error_cls=firecrawl_search.FirecrawlError, prefix="firecrawl", model=FIRECRAWL_MODEL,
+    )
+
+
+def _pages_rows(
+    one: Callable[..., dict[str, Any]], tag: str, runner: Callable[[str, dict[str, Any]], Any], market_id: str,
+    queries: list[str], today: str, locale: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    rows = _run_parallel(lambda q: one(runner, market_id, q, today, locale), list(queries), BRAVE_QUERY_WORKERS)
+    log.info("[%s-PAGES] %s pages_fetched_per_query=%s", tag, market_id, [r.get("pages_fetched", 0) for r in rows])
+    return sanitize_rows([{k: v for k, v in r.items() if k != "pages_fetched"} for r in rows])
+
+
 def _brave_rows(
     runner: Callable[[str, dict[str, Any]], Any],
     market_id: str,
@@ -510,13 +541,17 @@ def _brave_rows(
     today: str,
     locale: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    rows = _run_parallel(
-        lambda q: _brave_one(runner, market_id, q, today, locale), list(queries), BRAVE_QUERY_WORKERS
-    )
-    log.info(
-        "[BRAVE-PAGES] %s pages_fetched_per_query=%s", market_id, [r.get("pages_fetched", 0) for r in rows]
-    )
-    return sanitize_rows([{k: v for k, v in r.items() if k != "pages_fetched"} for r in rows])
+    return _pages_rows(_brave_one, "BRAVE", runner, market_id, queries, today, locale)
+
+
+def _firecrawl_rows(
+    runner: Callable[[str, dict[str, Any]], Any],
+    market_id: str,
+    queries: list[str],
+    today: str,
+    locale: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    return _pages_rows(_firecrawl_one, "FIRECRAWL", runner, market_id, queries, today, locale)
 
 
 # ---- Labelled evidence (A1) -----------------------------------------------------------------------

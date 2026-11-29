@@ -222,30 +222,38 @@ def judge_model_sonnet_share() -> float:
     return share
 
 
-# Web search backend behind the "web" evidence arm: Brave Search + page fetch + extractor, or the gemini
-# web_searcher agent. Default: brave when BRAVE_API_KEY is set (live mode only), else gemini.
+# Web search backend behind the "web" evidence arm: Firecrawl search+scrape or Brave Search + page fetch (each
+# followed by the extractor), or the gemini web_searcher agent. Default (live mode only): firecrawl when
+# FIRECRAWL_API_KEY is set, else brave when BRAVE_API_KEY is set, else gemini.
 WEB_BACKEND_ENV = "PMBOT_WEB_BACKEND"
 BRAVE_API_KEY_ENV = "BRAVE_API_KEY"
+FIRECRAWL_API_KEY_ENV = "FIRECRAWL_API_KEY"
 WEB_BACKEND_BRAVE = "brave"
+WEB_BACKEND_FIRECRAWL = "firecrawl"
 WEB_BACKEND_GEMINI = "gemini"
 
 
 def web_backend() -> str:
-    """``brave`` | ``gemini``; read at call time. Unknown values raise.
+    """``firecrawl`` | ``brave`` | ``gemini``; read at call time. Unknown values raise.
 
-    Brave needs ``BRAVE_API_KEY`` and live runner mode; without them (or with ``PMBOT_WEB_BACKEND=gemini``)
-    the answer is gemini, so stub runs and tests never touch the network.
+    Firecrawl / Brave need their API key and live runner mode; without them (or with ``PMBOT_WEB_BACKEND=gemini``)
+    the answer is gemini, so stub runs and tests never touch the network. Unset: firecrawl key, else brave key.
+    An explicit backend whose key is missing falls back to gemini.
     """
     mode = os.environ.get(WEB_BACKEND_ENV, "").strip().lower()
-    if mode not in ("", WEB_BACKEND_BRAVE, WEB_BACKEND_GEMINI):
+    if mode not in ("", WEB_BACKEND_FIRECRAWL, WEB_BACKEND_BRAVE, WEB_BACKEND_GEMINI):
         raise ValueError(
-            f"Invalid {WEB_BACKEND_ENV}={mode!r}; expected one of ['brave', 'gemini']"
+            f"Invalid {WEB_BACKEND_ENV}={mode!r}; expected one of ['firecrawl', 'brave', 'gemini']"
         )
-    if mode == WEB_BACKEND_GEMINI:
+    if mode == WEB_BACKEND_GEMINI or runner_mode() != RUNNER_MODE_LIVE:
         return WEB_BACKEND_GEMINI
-    if not os.environ.get(BRAVE_API_KEY_ENV, "").strip() or runner_mode() != RUNNER_MODE_LIVE:
-        return WEB_BACKEND_GEMINI
-    return WEB_BACKEND_BRAVE
+    has = {
+        WEB_BACKEND_FIRECRAWL: bool(os.environ.get(FIRECRAWL_API_KEY_ENV, "").strip()),
+        WEB_BACKEND_BRAVE: bool(os.environ.get(BRAVE_API_KEY_ENV, "").strip()),
+    }
+    if mode:
+        return mode if has[mode] else WEB_BACKEND_GEMINI
+    return next((b for b in (WEB_BACKEND_FIRECRAWL, WEB_BACKEND_BRAVE) if has[b]), WEB_BACKEND_GEMINI)
 
 
 OVERSEER_MIN_NEW_RESOLVED_ENV = "OVERSEER_MIN_NEW_RESOLVED"
@@ -372,6 +380,8 @@ __all__ = [
     "overseer_min_new_resolved",
     "WEB_BACKEND_ENV",
     "BRAVE_API_KEY_ENV",
+    "FIRECRAWL_API_KEY_ENV",
+    "WEB_BACKEND_FIRECRAWL",
     "web_backend",
     "RESEARCH_WORKERS_ENV",
     "RESEARCH_TICK_BUDGET_ENV",

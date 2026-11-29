@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -193,6 +194,10 @@ def validate() -> None:
         used.setdefault(spec_for(role).provider, []).append(role)
     from orchestrator import config  # noqa: PLC0415
 
+    requested = os.environ.get(config.WEB_BACKEND_ENV, "").strip().lower()
+    if requested and config.web_backend() != requested:  # also raises on an unknown backend name
+        logging.getLogger(__name__).warning("%s=%s ignored (no API key or not live mode): web evidence uses %s",
+                    config.WEB_BACKEND_ENV, requested, config.web_backend())
     if config.judge_model_ab_on() and config.judge_model_sonnet_share() > 0:
         sonnet = parse_model_spec(config.judge_model_sonnet())
         used.setdefault(sonnet.provider, []).extend(["deep_researcher (sonnet arm)", "web_searcher (sonnet arm)"])
