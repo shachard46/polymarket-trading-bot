@@ -364,7 +364,8 @@ def test_build_phase3_queue_orders_by_end_date(monkeypatch, vault):
             "market_id": mid, "passed": True, "trigger": "stub", "confidence_multiplier": mult,
             "details": "ok", "error": None, "end_date": end,
         })
-    queue = phases.build_phase3_queue(vault)
+    # fixed clock: every end_date is inside the gate's resolution window
+    queue = phases.build_phase3_queue(vault, now=datetime(2026, 11, 1, tzinfo=timezone.utc))
     assert [c.market_id for c in queue] == ["soon_hi", "soon_lo", "late", "none"]
 
 

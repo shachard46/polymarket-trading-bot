@@ -109,7 +109,7 @@ def _qualitative_rank_key(candidate: Phase3Candidate) -> tuple[bool, str, float,
 
 
 def build_phase3_queue(
-    vault: ObsidianManager, now: datetime | None = None
+    vault: ObsidianManager, now: datetime | None = None, *, apply_cap: bool = True
 ) -> list[Phase3Candidate]:
     """Scan ``01_Filters/`` for gate+triage survivors (``passed: true``) needing research.
 
@@ -118,10 +118,15 @@ def build_phase3_queue(
     - ``refresh``: error-free research older than its TTL, or flagged by Phase 2
       (``refresh_reason``: price moved > 8 points since ``q_at_research``). Markets
       holding an open bet are never refreshed.
+
+    With ``apply_cap=False`` the full sorted list is returned and the caller applies
+    PMBOT_TOP_MARKETS lazily (the pipeline counts only candidates that pass the fresh check).
     """
     now = now or datetime.now(timezone.utc)
     candidates: list[Phase3Candidate] = []
     skipped = {"cooldown": 0, "open_bet": 0, "fresh": 0}  # promoted markets not queued, by reason (logged only)
+    ineligible: Counter[str] = Counter()  # dropped before the cap: gate-ineligible on stored data (logged only)
+    gate_knobs = extract_filter_directives(vault.read_directives())
 
     for path in vault.iter_dir_files("filters", ".md"):
         market_id = path.stem
@@ -152,18 +157,26 @@ def build_phase3_queue(
                 skipped["fresh"] += 1
                 continue
             kind = "refresh"
+        # Cheap pre-cap gate check on the stored record, so the cap's slots go to researchable markets.
+        # Missing data keeps the candidate; the full check in phase 3 stays as the safety net.
+        ok, why = gate.window_eligibility(record.get("end_date"), record.get("last_q"), gate_knobs, now)
+        if not ok:
+            ineligible[why] += 1
+            continue
         candidates.append(
             Phase3Candidate(market_id=market_id, kind=kind, filter_record=record)
         )
 
     log.info(
-        "[PHASE 3 queue] candidates=%d skip_fresh=%d skip_cooldown=%d skip_open_bet=%d",
+        "[PHASE 3 queue] candidates=%d skip_fresh=%d skip_cooldown=%d skip_open_bet=%d skip_ineligible=%d%s",
         len(candidates), skipped["fresh"], skipped["cooldown"], skipped["open_bet"],
+        sum(ineligible.values()),
+        " (" + ", ".join(f"{r}={n}" for r, n in sorted(ineligible.items())) + ")" if ineligible else "",
     )
     k = knobs.snapshot()
     candidates.sort(key=lambda c: queue_sort_key(c, k, now))
     cap = top_qualitative_markets()
-    if len(candidates) > cap:
+    if apply_cap and len(candidates) > cap:
         log.info(
             "[PHASE 3 queue] capping qualitative queue: %d -> %d (PMBOT_TOP_MARKETS)",
             len(candidates),
@@ -369,7 +382,9 @@ def phase3_qualitative_pipeline(
     log.info("[PHASE 3] Research pipeline")
     directives = vault.read_directives()
     knobs = extract_filter_directives(directives)
-    queue = build_phase3_queue(vault)
+    queue = build_phase3_queue(vault, apply_cap=False)
+    cap = top_qualitative_markets()
+    accepted = scanned = 0
     started = time.monotonic()
     budget_sec = research_tick_budget_sec()
 
@@ -385,9 +400,12 @@ def phase3_qualitative_pipeline(
 
     for candidate in queue:
         market_id = candidate.market_id
+        if accepted >= cap:
+            break
         if over_budget():
             log.info("[PHASE 3] tick budget exhausted; stopping the QUICK scan")
             break
+        scanned += 1
         row = scraper.fetch_market_row(market_id)
         if row is None:
             log.warning(
@@ -411,9 +429,11 @@ def phase3_qualitative_pipeline(
                 if not ok:
                     log.info("[PHASE 3] skip refresh of %s: %s", market_id, why)
                     continue
+                accepted += 1
                 to_full.append(_Job(candidate, market_row))
                 quick_counts["refresh"] += 1
                 continue
+            accepted += 1  # passed the fresh checks: takes one PMBOT_TOP_MARKETS slot
             state = candidate.filter_record.get("research_state")
             if (
                 isinstance(state, dict)
@@ -444,6 +464,10 @@ def phase3_qualitative_pipeline(
                     quick={"p": quick.p, "p_low": quick.p_low, "p_high": quick.p_high},
                 ))
 
+    log.info(
+        "[PHASE 3] queue cap (PMBOT_TOP_MARKETS=%d): accepted=%d scanned=%d of %d queued",
+        cap, accepted, scanned, len(queue),
+    )
     log.info(
         "[PHASE 3] quick outcomes: %s",
         ", ".join(f"{k}={quick_counts.get(k, 0)}" for k in

@@ -571,6 +571,44 @@ def test_refresh_ttl_trigger(vault):
     assert queue == {"stale": "refresh", "short": "refresh"}
 
 
+def test_queue_drops_gate_ineligible_before_cap(vault, monkeypatch):
+    monkeypatch.setattr(p3_queue, "top_qualitative_markets", lambda: 2)
+    soon = (datetime.now(timezone.utc) + timedelta(hours=6)).isoformat()
+    later = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+    for mid, extra in {
+        "too_soon": {"end_date": soon, "last_q": 0.5},  # would sort first (soonest end)
+        "extreme": {"end_date": later, "last_q": 0.99},
+        "ok1": {"end_date": later, "last_q": 0.5},
+        "ok2": {"end_date": later, "last_q": 0.4},
+        "nodata": {},  # missing end_date/last_q: kept
+    }.items():
+        _seed(vault, mid, **extra)
+        _research(vault, mid, hours_ago=200)  # stale -> refresh
+    ids = {c.market_id for c in phases.build_phase3_queue(vault)}
+    assert not ids & {"too_soon", "extreme"}
+    assert len(ids) == 2 and ids <= {"ok1", "ok2", "nodata"}
+    monkeypatch.setattr(p3_queue, "top_qualitative_markets", lambda: 10)
+    assert {c.market_id for c in phases.build_phase3_queue(vault)} == {"ok1", "ok2", "nodata"}
+
+
+def test_cap_counts_only_fresh_eligible_refreshes(world, vault, monkeypatch):
+    monkeypatch.setattr(p3_queue, "top_qualitative_markets", lambda: 2)
+    base = datetime.now(timezone.utc)
+    fresh = {
+        "r1": (10, {"q": 0.99}),                          # price_extreme on fresh data
+        "r2": (11, {"q": 0.5, "days_to_resolution": 2}),  # too_soon on fresh data
+        "r3": (12, {"q": 0.5}),
+        "r4": (13, {"q": 0.5}),
+        "r5": (14, {"q": 0.5}),                           # beyond the cap
+    }
+    for mid, (days, spec) in fresh.items():
+        _seed(vault, mid, end_date=(base + timedelta(days=days)).isoformat(), last_q=0.5)
+        _research(vault, mid, hours_ago=200)
+        world.market(mid, spec["q"], **({"days_to_resolution": spec["days_to_resolution"]} if "days_to_resolution" in spec else {}))
+    rows = phases.phase3_qualitative_pipeline(vault, runner=world.runner)
+    assert sorted(r["market_id"] for r in rows) == ["r3", "r4"]
+
+
 def test_refresh_skips_open_bets(vault):
     _seed(vault, "bet")
     _research(vault, "bet", hours_ago=200)

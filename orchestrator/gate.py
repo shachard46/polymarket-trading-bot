@@ -123,6 +123,34 @@ def eligibility(
     return _integrity_reject(md, liq)
 
 
+def window_eligibility(
+    end_date: Any,
+    q: Any,
+    knobs: Mapping[str, Any] | None = None,
+    now: datetime | None = None,
+) -> tuple[bool, str]:
+    """Cheap, partial ``eligibility`` from a stored record (no market fetch): price band and resolution window.
+
+    Same thresholds and codes as ``eligibility`` (``price_extreme``, ``no_end_date``, ``too_soon``,
+    ``too_far``). A missing or unparsable input is not judged (returns ``(True, "ok")``): only the
+    full check on fresh data may reject on it. Days use the scraper's rule (ceil, at least 1).
+    """
+    if q is not None:
+        qv = _num(q)
+        if qv is not None and not (_knob(knobs, "gate_min_q") <= qv <= _knob(knobs, "gate_max_q")):
+            return False, "price_extreme"
+    end = parse_ts(end_date)
+    if end is None:
+        return True, "ok"
+    now = now or datetime.now(timezone.utc)
+    days = max(1, math.ceil((end - now).total_seconds() / 86400.0))
+    if days < _knob(knobs, "min_days_to_resolution"):
+        return False, "too_soon"
+    if days > _knob(knobs, "max_days_to_resolution"):
+        return False, "too_far"
+    return True, "ok"
+
+
 def _integrity_reject(md: Mapping[str, Any], liq: float) -> tuple[bool, str]:
     ramp = _num(md.get("integ_ramp_30d"))
     vol30 = _num(md.get("integ_vol_30d_usd"))
