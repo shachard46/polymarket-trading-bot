@@ -137,6 +137,8 @@ The former Trade Executioner agent is removed. Phase 4 is deterministic Hub code
 
 Omitted knobs keep their current value; legacy `new_directives_markdown` replies are still accepted. The Hub renders `active_directives.md` (`render_directives` / `normalize_overseer_output`, `orchestrator/directives.py`). The `filters:` yaml block may contain only the knobs in `config.trading_constants.BOUNDS` (see `02_orchestrator_pipeline.md` section 6); the Hub rejects the whole document on any bounds, step, count, cooldown, unknown-key or text-guard violation (`validate_directive_text`), and owns `version` / `knob_last_changed` / `last_overseer_*` in the frontmatter.
 
+**Reading rule (price watch).** The "Price watch" section of `stats.md` is an early hint, never proof. A lesson needs a large n and a CI that excludes 0, and should agree with resolved results when there are any. Noisy markets are already left out. Automatic revert uses resolved results only, never price watch. No separate payload key: it arrives through `stats_md`.
+
 ## Rollout checklist (breaking changes)
 
 Contract changes from the Wave 3 research redesign (re-check the live prompts against these after any change to `agents_blueprint/<role>/`):

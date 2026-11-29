@@ -35,6 +35,7 @@ from orchestrator.categories import first_specific_tag
 from orchestrator.util import to_float
 
 from config.trading_constants import (
+    PRICE_WATCH,
     LIQ_FRAC,
     MANIP,
     INTEGRITY,
@@ -399,6 +400,33 @@ def fetch_price_history(token_id: str) -> list[tuple[int, float]] | None:
             out.append((int(t), p))
         return out
     except Exception:  # noqa: BLE001 - advisory signal; never block the pipeline
+        return None
+
+
+def fetch_price_path(token_id: str, start_ts: int) -> list[tuple[int, float]] | None:
+    """Hourly price path of a CLOB token from ``start_ts`` (unix s) to now as ``[(t, p)]`` sorted by t.
+
+    ``endTs`` is ignored by the API. ``None`` on any error or unexpected shape; never raises.
+    """
+    try:
+        payload = _get_json(
+            f"{clob_base_url()}/prices-history",
+            {"market": token_id, "startTs": int(start_ts), "fidelity": 60},
+            cache=False,
+            timeout=PRICE_WATCH["fetch_timeout_sec"],
+        )
+        history = payload.get("history") if isinstance(payload, dict) else None
+        if not isinstance(history, list):
+            return None
+        out: list[tuple[int, float]] = []
+        for point in history:
+            t, p = _num(point.get("t")), _num(point.get("p"))
+            if t is None or p is None:
+                return None
+            out.append((int(t), p))
+        out.sort()
+        return out
+    except Exception:  # noqa: BLE001 - measurement only; never block the pipeline
         return None
 
 

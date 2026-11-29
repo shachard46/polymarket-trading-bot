@@ -1,6 +1,6 @@
 # 001 Stage 1 execution plan: clean data
 
-Blueprint: [001-overseer-improvement.md](001-overseer-improvement.md), stage 1. Status: **approved 2026-11-29**, in progress.
+Blueprint: [001-overseer-improvement.md](001-overseer-improvement.md), stage 1. Status: **approved 2026-11-29**, built 2026-11-29 (not yet deployed).
 
 Base: the scout_v1 quick stage, committed on its own first (e1a4d98).
 

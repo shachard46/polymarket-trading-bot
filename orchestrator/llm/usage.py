@@ -162,6 +162,22 @@ def iter_web_filter(vault_base: str | Path | None = None) -> list[dict[str, Any]
     return out
 
 
+def iter_price_watch(vault_base: str | Path | None = None) -> list[dict[str, Any]]:
+    """Rows of ``05_Ledger/price_watch.jsonl`` (bad lines skipped; missing file = empty)."""
+    path = usage_path(vault_base).with_name("price_watch.jsonl")
+    if not path.exists():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out.append(row)
+    return out
+
+
 def iter_usage(vault_base: str | Path | None = None) -> list[dict[str, Any]]:
     """All usage rows (bad lines skipped)."""
     path = usage_path(vault_base)

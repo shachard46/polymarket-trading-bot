@@ -30,6 +30,7 @@ Rules:
 2. `resolved_by_kind` gives the new resolved markets since your last run and the all-time totals, per group. If the group you want to act on has few new or total resolutions, change nothing for it.
 3. Prefer the current-era table over "All eras": the pipeline changed meaning of `p` between eras. A difference that only shows in all eras may be old pipeline behaviour.
 4. Small n, few clusters, or a CI that crosses 0 is no evidence. Say so and change nothing.
+5. **"Price watch (early signal, not the final result)"** shows how the market price moved after our decision (toward our guess or not, big moves of filtered markets, trade CLV). It is an early hint, never proof on its own. A lesson from it needs a large n and a CI that excludes 0, and should agree with resolved results when there are any (the section's "worth anything" table says how far the 7-day move agreed with results). Noisy markets are already left out. Automatic undo of a change uses resolved results only, never price watch.
 
 ## What you may change
 

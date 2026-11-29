@@ -14,7 +14,7 @@ from orchestrator.config import (
     auto_replay,
     runner_mode,
 )
-from orchestrator import ledger, notify, runner as _runner
+from orchestrator import ledger, notify, price_watch, runner as _runner
 from orchestrator.phases.p4_approval import process_inbox
 from orchestrator.phases.p6_overseer import process_directive_votes
 from orchestrator.phases import (
@@ -45,6 +45,10 @@ def run_pipeline_tick(vault: ObsidianManager) -> None:
     researched = phase3_qualitative_pipeline(vault)
     phase4_execution(vault, researched)
     phase5_resolution_and_post_mortem(vault)
+    try:
+        price_watch.run(vault)
+    except Exception:  # noqa: BLE001 - measurement must never break a tick
+        log.exception("price watch failed")
     try:
         rows = list(ledger.iter_rows(vault))  # one ledger scan per tick, shared below
     except Exception:  # noqa: BLE001 - fall back to each consumer scanning for itself

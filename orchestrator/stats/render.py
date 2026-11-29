@@ -12,6 +12,7 @@ from orchestrator.stats.calc import bootstrap_diff_ci, brier, calibration_table,
 from orchestrator.stats.groups import (
     _COUNTERFACTUAL_STAGES,
     brier_by_category_group,
+    current_era,
     brier_by_era,
     model_vs_market,
     scored_items,
@@ -36,12 +37,13 @@ from orchestrator.stats.groups import (
     triage_shadow_stats,
 )
 from orchestrator.stats.cost import cost_stats, web_filter_stats
+from orchestrator.stats.price_watch import CHECKPOINTS, price_watch_stats
 from orchestrator.stats.pnl import TAX, _group, _pnl_groups, offers_stats, pnl_summary
 
 
 def compute_stats(
     rows: list[dict[str, Any]], usage: list[dict[str, Any]] | None = None,
-    web_filter: list[dict[str, Any]] | None = None,
+    web_filter: list[dict[str, Any]] | None = None, price_watch: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Every statistic over ``rows`` (ledger rows, scanned once by the caller) and LLM ``usage`` rows."""
     res = resolutions(rows)
@@ -96,6 +98,7 @@ def compute_stats(
     out["lambda"] = fit_lambda(rows)
     out["cost"] = cost_stats(rows, usage or [])
     out["web_filter"] = web_filter_stats(web_filter or [])
+    out["price_watch"] = price_watch_stats(price_watch or [], res, current_era(rows))
     return out
 
 
@@ -353,6 +356,69 @@ def _render_cost(s: dict[str, Any]) -> list[str]:
     return L + [""]
 
 
+def _ci_txt(ci: Any, nd: int = 3) -> str:
+    return "" if ci is None else f" [{_fmt(ci[0], nd)}, {_fmt(ci[1], nd)}]"
+
+
+def _pw_tables(t: dict[str, Any]) -> list[str]:
+    L = [f"Noisy markets left out: {t['noisy_markets']}.", "",
+         "Researched: did the price move toward our guess? (`toward` = move signed toward p; 90% cluster CI by event)", ""]
+    if t["researched"]:
+        L += ["| group | checkpoint | n markets | n clusters | n unchanged | share toward (of moved) | mean toward [CI] | mean gap closed |",
+              "|---|---|---|---|---|---|---|---|"]
+        for g, per in t["researched"].items():
+            for cp in CHECKPOINTS:
+                v = per.get(cp)
+                if v:
+                    L.append(f"| {g} | {cp} | {v['n']} | {v['clusters']} | {v['n_unchanged']} | {_fmt(v['share_toward'], 2)} | "
+                             f"{_fmt(v['mean'])}{_ci_txt(v['ci'])} | {_fmt(v['gap_closed'], 2)} |")
+    else:
+        L.append("No researched rows with a direction yet.")
+    L += ["", "Filtered: share of markets with a big move (>= 15 points) by 3, 7 and 14 days and by pre_end, "
+          "against the `full_research` baseline", ""]
+    if t["filtered"]:
+        cps = ("3d", "7d", "14d", "pre_end")
+        L += ["| group | " + " | ".join(f"n ({c}) | big move by {c} [CI]" for c in cps) + " |",
+              "|---|" + "---|---|" * len(cps)]
+        for g, per in t["filtered"].items():
+            name = f"{g} (baseline)" if g == "full_research" else g
+            cells = []
+            for c in cps:
+                v = per.get(c)
+                cells += [str(v["n"]) if v else "0", f"{_fmt(v['mean'], 2)}{_ci_txt(v['ci'], 2)}" if v else "n/a"]
+            L.append(f"| {name} | " + " | ".join(cells) + " |")
+    else:
+        L.append("No filtered rows yet.")
+    L += ["", "Traded: mean CLV (later price of the bought side minus entry)", ""]
+    if t["traded"]:
+        L += ["| checkpoint | n markets | mean clv [CI] |", "|---|---|---|"]
+        L += [f"| {cp} | {v['n']} | {_fmt(v['mean'])}{_ci_txt(v['ci'])} |" for cp, v in t["traded"].items()]
+    else:
+        L.append("No traded rows yet.")
+    w = t["worth"]
+    L += ["", "Is the early signal worth anything? (resolved researched markets with a 7d row)", ""]
+    if not w["n"]:
+        L.append("No resolved researched markets with a 7d row yet.")
+    else:
+        L += ["| n markets | n clusters | 7d move agreed with result (n moved) | Brier(q at 7d) | Brier(q at research) | diff [CI] |",
+              "|---|---|---|---|---|---|",
+              f"| {w['n']} | {w['clusters']} | {_fmt(w['agree'], 2)} ({w['n_dir']}) | {_fmt(w['brier_qt'])} | "
+              f"{_fmt(w['brier_q0'])} | {_fmt(w['diff'])}{_ci_txt(w['ci'])} |"]
+    return L
+
+
+def _render_price_watch(s: dict[str, Any]) -> list[str]:
+    p = s.get("price_watch") or {"n_rows": 0}
+    L = ["", "## Price watch (early signal, not the final result)", ""]
+    if not p["n_rows"]:
+        return L + ["No price-watch rows yet.", ""]
+    L += ["Price moves after our decision; an early hint, never proof. Resolved results are the final test.", ""]
+    if p.get("current"):
+        L += [f"### Price watch: current era ({p['current_era']})", ""] + _pw_tables(p["current"]) + [""]
+    L += ["### Price watch: all eras", ""] + _pw_tables(p["all"]) + [""]
+    return L
+
+
 def _render_cost_per_market(s: dict[str, Any]) -> list[str]:
     """Long per-market table: rendered last so a size cap drops it first."""
     c = s.get("cost")
@@ -392,7 +458,7 @@ def render_stats(s: dict[str, Any]) -> str:
     L += _render_brier_by(s, "provider", "provider", "brier_by_provider")
     for section in (
         _render_shadow, _render_signal_coverage, _render_triage_shadow,
-        _render_gate_flags, _render_integrity, _render_offers, _render_calibration,
+        _render_gate_flags, _render_integrity, _render_price_watch, _render_offers, _render_calibration,
         _render_pnl, _render_counterfactual, _render_false_negative_and_lambda, _render_cost,
         _render_web_filter, _render_cost_per_market,
     ):
@@ -404,8 +470,9 @@ def write_stats(vault: ObsidianManager, rows: list[dict[str, Any]] | None = None
     """Render ``00_System/stats.md``; pass ``rows`` to reuse an already-scanned ledger."""
     if rows is None:
         rows = list(ledger.iter_rows(vault))
-    from orchestrator.llm.usage import iter_usage, iter_web_filter
+    from orchestrator.llm.usage import iter_price_watch, iter_usage, iter_web_filter
 
     path = vault._dirs["system"] / "stats.md"
     usage = iter_usage(vault._base)
-    path.write_text(render_stats(compute_stats(rows, usage, iter_web_filter(vault._base))), encoding="utf-8")
+    path.write_text(render_stats(
+        compute_stats(rows, usage, iter_web_filter(vault._base), iter_price_watch(vault._base))), encoding="utf-8")

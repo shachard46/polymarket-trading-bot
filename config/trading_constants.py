@@ -62,6 +62,23 @@ SIGNAL_COVERAGE_ALERT_FRAC = 0.5
 # has been proposed at least this many times.
 FAILURE_TAG_MIN_COUNT = 3
 
+# Price watch (measure-only): market price at fixed checkpoints after each decision, read from CLOB
+# price history and saved to Vault/05_Ledger/price_watch.jsonl. Fixed constants, NOT Overseer knobs.
+PRICE_WATCH = {
+    'checkpoints_days': (1, 3, 7, 14),
+    'pre_end_hours': 24,                   # extra checkpoint `pre_end`: this long before end_date
+    'max_point_age_hours': 72,             # last price point must be at most this old at the checkpoint (no trade = unchanged)
+    'missing_after_hours': 48,             # checkpoint this long past with no usable point -> terminal `missing` row
+    'max_fetch_failures': 3,               # consecutive failed path fetches for a market -> terminal `missing` rows
+    'big_move': 0.15,                      # max |q - q0| at/above this -> big_move
+    'noisy_daily_std': 0.05,               # std of daily price changes (7d before decision) above this -> noisy
+    'min_direction_gap': 0.02,             # |p - q0| below this -> no direction (toward / gap_closed null)
+    'noisy_lookback_days': 7,
+    'workers': 8,
+    'max_fetch_per_tick': 300,
+    'fetch_timeout_sec': 10.0,
+}
+
 # Market integrity (Phase 2, deterministic, record-first): features over 1d/7d/30d from CLOB price
 # history, data-api v2 trades and the CLOB book, only for markets inside the gate budget. Hard
 # rejects only for extreme cases; everything else is ledgered with a 0-1 integrity score.

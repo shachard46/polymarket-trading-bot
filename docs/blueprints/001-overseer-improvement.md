@@ -1,6 +1,6 @@
 # Blueprint 001: Overseer improvement program
 
-Status: **approved 2026-11-29**, **in progress (stage 2)**: stage 1 built 2026-11-29 (not yet deployed); stage 2 execution plan approved 2026-11-29, being built. Stage 3: not started.
+Status: **approved 2026-11-29**, **in progress (stage 3)**: stage 1 built 2026-11-29, stage 2 built 2026-11-29 (both not yet deployed); stage 3 execution plan being drafted.
 
 ---
 

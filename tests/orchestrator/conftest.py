@@ -61,6 +61,7 @@ def _no_integrity_network(monkeypatch):
     monkeypatch.setattr(polymarket_api, "fetch_price_history", lambda *a, **k: None)
     monkeypatch.setattr(polymarket_api, "fetch_trades", lambda *a, **k: None)
     monkeypatch.setattr(polymarket_api, "fetch_book", lambda *a, **k: None)
+    monkeypatch.setattr(polymarket_api, "fetch_price_path", lambda *a, **k: None)
 
 
 @pytest.fixture(autouse=True)

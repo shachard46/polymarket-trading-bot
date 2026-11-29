@@ -1,6 +1,6 @@
 # 001 Stage 2 execution plan: price watch
 
-Blueprint: [001-overseer-improvement.md](001-overseer-improvement.md), stage 2. Status: **approved 2026-11-29**, in progress.
+Blueprint: [001-overseer-improvement.md](001-overseer-improvement.md), stage 2. Status: **approved 2026-11-29**, built 2026-11-29 (not yet deployed).
 
 Base: stage 1 (clean data) committed first. Price watch reuses its labels: `scoring_group`, era, `category_group`, `q_research`.
 
@@ -27,7 +27,8 @@ New file `Vault/05_Ledger/price_watch.jsonl` (append-only, like `web_filter.json
 | `anchor_ts`, `q0` | decision time and price then (`q_research` when present, else `q`) |
 | `p` | the bot's estimate when the group has one, else null |
 | `checkpoint` | `1d`, `3d`, `7d`, `14d`, `pre_end` |
-| `checkpoint_ts`, `q_t` | the moment and the price at it (last point at or before it, at most 6 h older; otherwise no row yet) |
+| `checkpoint_ts`, `q_t`, `point_age_hours` | the moment and the price at it (last point at or before it, at most 72 h older: no trade means the price is unchanged; otherwise no row yet) |
+| `missing` | true on a terminal row: checkpoint more than 48 h past with no usable point, or 3 failed fetches in a row for the market; it is never fetched again |
 | `move` | `q_t - q0` |
 | `toward` | `move` signed toward the guess: `move * sign(p - q0)`; null when no p or `abs(p - q0) < 0.02` |
 | `gap_closed` | `move / (p - q0)`, clipped to [-2, 2]; null like `toward` |
@@ -49,7 +50,7 @@ Anchor rule: per (market, group) the latest decision row by `ts` (same rule as s
    - `run(vault, now)`: reads the ledger and the written keys, fetches one path per market that has a due checkpoint (start = anchor minus 7 days, so the same call gives the noisy label), writes rows. Markets fetched concurrently (`PRICE_WATCH["workers"]` 8), at most `PRICE_WATCH["max_fetch_per_tick"]` 300 markets per tick, oldest due first. A watch ends after `pre_end` is written.
    - `pre_end` is 24 h before `end_date`. It is computed when that moment is past, also for markets that already closed.
 3. Called from the loop after Phase 5 (`orchestrator/loop.py`), inside a try/except that logs and never breaks the tick. One INFO line per tick: markets due, fetched, rows written, fetch failures.
-4. Constants: `PRICE_WATCH` in `config/trading_constants.py` (`checkpoints_days` 1/3/7/14, `pre_end_hours` 24, `max_point_age_hours` 6, `big_move` 0.15, `noisy_daily_std` 0.05, `min_direction_gap` 0.02, `workers`, `max_fetch_per_tick`). Fixed for now; stage 3 makes `big_move` an Overseer setting.
+4. Constants: `PRICE_WATCH` in `config/trading_constants.py` (`checkpoints_days` 1/3/7/14, `pre_end_hours` 24, `max_point_age_hours` 72, `missing_after_hours` 48, `max_fetch_failures` 3, `big_move` 0.15, `noisy_daily_std` 0.05, `min_direction_gap` 0.02, `workers`, `max_fetch_per_tick`). Fixed for now; stage 3 makes `big_move` an Overseer setting.
 5. Backfill is automatic: on the first run every past checkpoint of every old decision is due, so the ~800 watched markets fill in over about 3 ticks because of the per-tick cap.
 
 Tests: anchor rule (latest by ts, per group, re-research starts a new anchor); due checkpoints and `pre_end`; point lookup with the 6 h limit; `toward` / `gap_closed` signs and the 0.02 dead zone; `big_move` uses the max over the window, not only the end; `clv` for YES and NO trades; noisy label; idempotence (a second run writes nothing); the fetch cap; failure of one fetch does not stop the others; the tick survives an exception. No network: fake the fetch.
