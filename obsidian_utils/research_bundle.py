@@ -14,7 +14,7 @@ from .schemas import _atomic_write_text, _check_market_id
 log = logging.getLogger(__name__)
 
 
-_META_KEYS = ("evidence_source", "evidence_fallback", "crux_meta")
+_META_KEYS = ("evidence_source", "evidence_fallback", "crux_meta", "quick_scout")
 
 
 def _has_usable_research_data(entry: dict[str, Any]) -> bool:

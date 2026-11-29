@@ -196,6 +196,33 @@ def _strip_pages(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # ---- scout ----------------------------------------------------------------------------------------------
 
 
+def scout_query(row: dict[str, Any], today: str) -> str:
+    """The one broad scout pull: latest news and status of the market, before its end date."""
+    md = row.get("market_data") or {}
+    title = str(row.get("market_title") or "").strip()
+    end = md.get("end_date")
+    return f"{title} latest news and status as of {today}" + (f", before {str(end)[:10]}" if end else "")
+
+
+def scout_pull(
+    runner: AgentRunner, row: dict[str, Any], today: str, fetch: Callable[[list[str]], list[dict[str, Any]]],
+    flags: list[str],
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """One broad evidence pull plus the scout agent: ``(landscape | None, rows)`` (flagged on failure).
+
+    Shared by the QUICK stage and the FULL pipeline. ``rows`` are page-stripped; unusable rows give ``None``.
+    """
+    rows = _strip_pages(fetch([scout_query(row, today)]))
+    if not evidence.rows_usable(rows):
+        flags.append("scout_failed")
+        return None, rows
+    payload = {**_text_fields(row, today), "evidence": evidence.label_bundle(rows, today)}
+    out = _call_agent(runner, "scout", payload, ScoutOutput, flags, "scout")
+    if out is None:
+        return None, rows
+    return out.model_dump(exclude={"market_id", "error"}), rows
+
+
 def _scout(
     runner: AgentRunner, row: dict[str, Any], today: str, fetch: Callable[[list[str]], list[dict[str, Any]]],
     budget: WebBudget, flags: list[str],
@@ -204,19 +231,61 @@ def _scout(
     if not budget.take(1):
         flags.append("scout_skipped")
         return None
-    md = row.get("market_data") or {}
-    title = str(row.get("market_title") or "").strip()
-    end = md.get("end_date")
-    query = f"{title} latest news and status as of {today}" + (f", before {str(end)[:10]}" if end else "")
-    rows = _strip_pages(fetch([query]))
-    if not evidence.rows_usable(rows):
-        flags.append("scout_failed")
-        return None
-    payload = {**_text_fields(row, today), "evidence": evidence.label_bundle(rows, today)}
-    out = _call_agent(runner, "scout", payload, ScoutOutput, flags, "scout")
-    if out is None:
-        return None
-    return out.model_dump(exclude={"market_id", "error"})
+    return scout_pull(runner, row, today, fetch, flags)[0]
+
+
+def make_fetch(
+    vault: ObsidianManager, runner: AgentRunner, market_id: str, today: str
+) -> tuple[Callable[..., list[dict[str, Any]]], dict[str, Any]]:
+    """Evidence fetcher for one market (thread-safe) and its ``{source, fallback}`` state (updated on an A-IQ fallback)."""
+    state: dict[str, Any] = {"source": resolve_source(vault, market_id)[0], "fallback": False}
+    state_lock = threading.Lock()
+
+    def fetch(queries: list[str], locale: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        with state_lock:
+            source = state["source"]
+        if locale:
+            rows, used, fell = fetch_rows(vault, market_id, queries, runner, today, source, locale)
+        else:
+            rows, used, fell = fetch_rows(vault, market_id, queries, runner, today, source)
+        if fell:
+            with state_lock:
+                state["source"], state["fallback"] = used, True
+        return rows
+
+    return fetch, state
+
+
+def quick_scout(
+    vault: ObsidianManager, runner: AgentRunner, row: dict[str, Any], today: str
+) -> dict[str, Any]:
+    """QUICK-stage scout: one broad pull + scout agent. Returns ``{rows, scout, source, flags}``.
+
+    A successful result is persisted in the market's research-bundle meta (``quick_scout``, with ``today``) so
+    the FULL stage of the same UTC day reuses it (:func:`load_quick_scout`).
+    """
+    market_id = row["market_id"]
+    judge_model.reset_web(market_id)
+    flags: list[str] = []
+    fetch, state = make_fetch(vault, runner, market_id, today)
+    scout, rows = scout_pull(runner, row, today, fetch, flags)
+    if scout is not None:
+        vault.write_research_bundle(
+            market_id, [],
+            meta={"quick_scout": {
+                "date": today, "rows": rows, "scout": scout,
+                "source": state["source"], "fallback": state["fallback"],
+            }},
+        )
+    return {"rows": rows, "scout": scout, "source": state["source"], "flags": flags}
+
+
+def load_quick_scout(vault: ObsidianManager, market_id: str, today: str) -> dict[str, Any] | None:
+    """The persisted quick scout of this market when it was made on ``today`` (same UTC day), else ``None``."""
+    saved = vault.read_research_bundle_meta(market_id).get("quick_scout")
+    if isinstance(saved, dict) and saved.get("date") == today and isinstance(saved.get("scout"), dict):
+        return saved
+    return None
 
 
 # ---- architect ------------------------------------------------------------------------------------------
@@ -679,25 +748,18 @@ def build_evidence(
     Helper-role failures degrade (flags in ``crux_meta['flags']``); only :class:`InfraUnavailable`` propagates.
     """
     market_id = row["market_id"]
-    judge_model.reset_web(market_id)
     flags: list[str] = []
     budget = WebBudget(RESEARCH_MAX_WEB_CALLS)
-    state = {"source": resolve_source(vault, market_id)[0], "fallback": False}
-    state_lock = threading.Lock()
+    saved = load_quick_scout(vault, market_id, today)
+    if saved is None:  # a reused quick scout keeps the web-model note of its own search
+        judge_model.reset_web(market_id)
+    fetch, state = make_fetch(vault, runner, market_id, today)
 
-    def fetch(queries: list[str], locale: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        with state_lock:
-            source = state["source"]
-        if locale:
-            rows, used, fell = fetch_rows(vault, market_id, queries, runner, today, source, locale)
-        else:
-            rows, used, fell = fetch_rows(vault, market_id, queries, runner, today, source)
-        if fell:
-            with state_lock:
-                state["source"], state["fallback"] = used, True
-        return rows
-
-    scout = _scout(runner, row, today, fetch, budget, flags)
+    if saved is not None and budget.take(1):  # same-day quick scout: reuse it, still charged as one web call
+        scout = saved["scout"]
+        log.info("[PHASE 3] reusing quick scout for %s", market_id)
+    else:
+        scout = _scout(runner, row, today, fetch, budget, flags)
     cruxes, compound_spec, locale = _architect(
         runner, row, today, depth, scout, flags, normalize_locale((scout or {}).get("locale"))
     )

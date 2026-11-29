@@ -15,6 +15,7 @@ from config.trading_constants import (
     F_MAX,
     BOUNDS,
     FILTERS,
+    QUICK_STAGE,
     RESEARCH_PIPELINE,
 )
 
@@ -121,8 +122,9 @@ class DirectivesMixin:
         for key in ("restored_from", "restore_note", "migrated_from",
                     "last_overseer_ledger_count", "last_overseer_at"):
             fm.pop(key, None)
-        if "research_pipeline" in old_fm:
-            fm.setdefault("research_pipeline", old_fm["research_pipeline"])
+        for key in ("research_pipeline", "quick_stage"):
+            if key in old_fm:
+                fm.setdefault(key, old_fm[key])
         for key in ("last_overseer_ledger_count", "last_overseer_at"):
             if key in old_fm:
                 fm[key] = old_fm[key]
@@ -213,20 +215,23 @@ class DirectivesMixin:
             fm, _ = split_yaml_frontmatter_markdown(text)
         except ValueError:
             return
-        if fm.get("research_pipeline") == RESEARCH_PIPELINE:
+        if fm.get("research_pipeline") == RESEARCH_PIPELINE and fm.get("quick_stage") == QUICK_STAGE:
             return
         try:
             self.write_directives(
                 {
                     "new_directives_markdown": text,
-                    "rationale": f"Hub migration: research pipeline {RESEARCH_PIPELINE} (new scoring cohort; knobs unchanged).",
+                    "rationale": f"Hub migration: research pipeline {RESEARCH_PIPELINE}, quick stage {QUICK_STAGE} (new scoring cohort; knobs unchanged).",
                 },
                 enforce_bounds=False,
                 meta={
                     "research_pipeline": RESEARCH_PIPELINE,
+                    "quick_stage": QUICK_STAGE,
                     "pipeline_note": (
                         f"{RESEARCH_PIPELINE}: research_max_sample_spread now bounds the gap between the "
-                        "J1 (P(YES)) and flipped J2 (P(NO)) judges; version bumped, knob values unchanged."
+                        "J1 (P(YES)) and flipped J2 (P(NO)) judges; "
+                        f"{QUICK_STAGE}: the quick stage reads one recent-news pull, so research_max_quick_width "
+                        "now bounds an evidence-backed range; version bumped once, knob values unchanged."
                     ),
                 },
             )
@@ -275,6 +280,7 @@ knob_last_changed: {{}}
 seeded_at: "{now_iso}"
 overseer_updated: false
 research_pipeline: {RESEARCH_PIPELINE}
+quick_stage: {QUICK_STAGE}
 ---"""
 
     body = f"""\

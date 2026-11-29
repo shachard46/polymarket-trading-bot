@@ -7,13 +7,14 @@ from typing import Any, Literal, NamedTuple
 from pydantic import ValidationError
 
 from obsidian_utils import ObsidianManager
-from config.trading_constants import RESEARCH_MAX_QUICK_WIDTH
-from orchestrator import judge_model, scraper
+from config.trading_constants import QUICK_STAGE, RESEARCH_MAX_QUICK_WIDTH
+from orchestrator import evidence, judge_model, scraper
 from orchestrator.agent_outputs import DeepResearcherNeedsMore
 from orchestrator.config import FORCED_SYNTHESIS_OVERRIDE
 from orchestrator.directives import extract_filter_directives
 from orchestrator.phases.agent_call import check_complete, invoke_deep_researcher
 from orchestrator.phases.common import log, _dr_payload, _ledger_market_fields, _ledger_safe
+from orchestrator.phases.p3_research import quick_scout
 from orchestrator.phases.research_state import _record_attempt, _skip_research
 from orchestrator.runner import AgentRunner
 from orchestrator.schema_validation import AgentSchemaError
@@ -48,14 +49,14 @@ def _fmt(x: float | None) -> str:
     return "n/a" if x is None else f"{x:.3f}"
 
 
-def _log_quick(market_id: str, out: Any, q: float | None, result: str) -> None:
-    """One INFO line per market: the quick estimate, its range, the market price and the Hub decision."""
+def _log_quick(market_id: str, out: Any, q: float | None, result: str, ev: int = 0) -> None:
+    """One INFO line per market: the quick estimate, its range, confidence, evidence rows, the market price and the decision."""
     if out is None:
-        log.info("[QUICK] %s: p=n/a range=n/a q=%s → %s", market_id[:10], _fmt(q), result)
+        log.info("[QUICK] %s: p=n/a range=n/a conf=n/a ev=%d q=%s → %s", market_id[:10], ev, _fmt(q), result)
         return
     log.info(
-        "[QUICK] %s: p=%s range=%s-%s q=%s → %s",
-        market_id[:10], _fmt(out.estimated_p), _fmt(out.p_low), _fmt(out.p_high), _fmt(q), result,
+        "[QUICK] %s: p=%s range=%s-%s conf=%s ev=%d q=%s → %s",
+        market_id[:10], _fmt(out.estimated_p), _fmt(out.p_low), _fmt(out.p_high), out.confidence, ev, _fmt(q), result,
     )
 
 
@@ -66,16 +67,28 @@ def _quick_stage(
     directives: str,
     today: str,
 ) -> QuickResult:
-    """One price-blind Deep Researcher call with no A-IQ bundle, then the Hub decision.
+    """Scout pull + scout agent, then one price-blind Deep Researcher call on that evidence, then the Hub decision.
 
-    Returns the outcome plus the quick p/p_low/p_high (None when it failed before an estimate).
+    The scout pull (shared with the FULL stage, persisted for same-day reuse) is the quick bundle; its landscape
+    goes in the ``scout`` payload field. An unusable pull or a failed scout agent makes no quick call: the
+    market escalates to FULL with ``quick_no_evidence``. Returns the outcome plus the quick p/p_low/p_high.
     """
     market_id = row["market_id"]
     md = row.get("market_data") or {}
     q = scraper.select_q(md)
+    scouted = quick_scout(vault, runner, row, today)
+    n_ev = sum(1 for r in scouted["rows"] if evidence.row_usable(r))
+    values: dict[str, Any] = {
+        "q": q, "evidence_source": scouted["source"], "quick_stage": QUICK_STAGE, "quick_evidence_rows": n_ev,
+    }
+    if scouted["scout"] is None:
+        values["pipeline_flags"] = ["quick_no_evidence"]
+        _record_attempt(vault, row, "quick", "escalate", **values)
+        _log_quick(market_id, None, q, "escalate_full:quick_no_evidence", n_ev)
+        return QuickResult("escalate")
     dr_in = _dr_payload(
-        row, directives, [], mode="quick", today=today,
-        system_override=FORCED_SYNTHESIS_OVERRIDE, session_tag="quick",
+        row, directives, scouted["rows"], mode="quick", today=today,
+        system_override=FORCED_SYNTHESIS_OVERRIDE, session_tag="quick", scout=scouted["scout"],
     )
     judge_model.reset(market_id)
     judge_model.log_arm(market_id)
@@ -86,32 +99,31 @@ def _quick_stage(
             vault, market_id, "phase3",
             f"deep researcher quick-stage output validation failed: {exc}", dr_in,
         )
-        _log_quick(market_id, None, q, "failed:output_validation")
+        _log_quick(market_id, None, q, "failed:output_validation", n_ev)
         return QuickResult("failed")
     if isinstance(out, DeepResearcherNeedsMore):
         flag_inactive(
             vault, market_id, "phase3",
             "deep researcher disobeyed quick-stage override", out.model_dump(),
         )
-        _log_quick(market_id, None, q, "failed:ignored_override")
+        _log_quick(market_id, None, q, "failed:ignored_override", n_ev)
         return QuickResult("failed")
     if check_complete(vault, market_id, out) is None:
-        _log_quick(market_id, None, q, "failed:incomplete_output")
+        _log_quick(market_id, None, q, "failed:incomplete_output", n_ev)
         return QuickResult("failed")
 
-    values = {
-        "q": q, "p": out.estimated_p, "p_low": out.p_low, "p_high": out.p_high,
-        "evidence_source": "none",  # the quick stage sees no evidence bundle
-    }
+    values.update(
+        p=out.estimated_p, p_low=out.p_low, p_high=out.p_high, quick_confidence=out.confidence,
+    )
     if judge_model.fell_back(market_id):
         values["pipeline_flags"] = [judge_model.FALLBACK_FLAG]
     knobs = extract_filter_directives(directives)
     if quick_decision(out.p_low, out.p_high, q, knobs["research_max_quick_width"], out.confidence) == "no_divergence":
         _skip_research(vault, row, "quick", "no_divergence", **values)
-        _log_quick(market_id, out, q, "skip:no_divergence")
+        _log_quick(market_id, out, q, "skip:no_divergence", n_ev)
         return QuickResult("skip", out.estimated_p, out.p_low, out.p_high)
     _record_attempt(vault, row, "quick", "escalate", **values)
-    _log_quick(market_id, out, q, "escalate_full")
+    _log_quick(market_id, out, q, "escalate_full", n_ev)
     return QuickResult("escalate", out.estimated_p, out.p_low, out.p_high)
 
 

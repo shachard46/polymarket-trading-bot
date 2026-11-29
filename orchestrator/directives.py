@@ -319,6 +319,9 @@ def render_directives(
     pipeline = _frontmatter(current_markdown).get("research_pipeline")
     if pipeline:
         head += f"research_pipeline: {pipeline}\n"
+    quick_stage = _frontmatter(current_markdown).get("quick_stage")
+    if quick_stage:
+        head += f"quick_stage: {quick_stage}\n"
     return head + "---\n\n" + "\n\n".join(parts) + "\n"
 
 

@@ -245,6 +245,7 @@ def _dr_payload(
     compound: dict[str, Any] | None = None,
     playbook: str | None = None,
     only_ids: set[str] | None = None,
+    scout: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     optional = {k: v for k, v in (("compound", compound), ("playbook", playbook)) if v}
     return {
@@ -259,5 +260,6 @@ def _dr_payload(
         "ask": ask,
         "crux_table": crux_table,
         "known_unknowns": known_unknowns,
+        "scout": scout,  # quick mode: the scout landscape of the broad pull; null elsewhere
         **optional,  # only when set: a compound spec / category playbook (optional payload keys)
     }

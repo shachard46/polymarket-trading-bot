@@ -142,6 +142,9 @@ EVENT_SIBLING_WINDOW_DAYS = 3
 EVENT_SIBLING_MAX_P_SUM = 1.15
 
 # Question-led FULL stage (crux_v1): scout -> architect -> per-crux search -> one gap round -> audit -> 2 judges.
+# QUICK stage: one broad recent-news pull + scout landscape, then one price-blind quick estimate (was memory-only).
+# `research_max_quick_width` means something different with it, so the directives version is bumped once.
+QUICK_STAGE = "scout_v1"
 RESEARCH_PIPELINE = "crux_conf_v1"  # crux_v1 + recorded confidence signals (code level drives sizing)
 RESEARCH_MAX_WEB_CALLS = 12         # search calls per market (scout + crux queries + gap follow-ups)
 RESEARCH_LOCAL_EXTRA_WEB_CALLS = 6  # extra search calls per market, only when the market locale is non-English (local-language queries)

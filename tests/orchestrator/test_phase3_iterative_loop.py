@@ -73,18 +73,23 @@ def test_phase3_resumes_from_salvaged_bundle_without_briefer_or_fetch(
             return briefer_ok(payload)
         if role == "deep_researcher":
             return deep_researcher_complete(payload)
+        if role == "scout":
+            return helper_role_response(role, payload)
         raise AssertionError(role)
 
     monkeypatch.setattr(
         p3_evidence,
         "fetch_research_bundle",
-        lambda queries: (calls.__setitem__("fetch", calls["fetch"] + 1) or []),
+        lambda queries: (
+            calls.__setitem__("fetch", calls["fetch"] + 1)
+            or [{"query": q, "research_data": f"- fact | https://x.com/a | 2026-11-20", "error": None} for q in queries]
+        ),
     )
 
     out = phases.phase3_qualitative_pipeline(vault, runner=runner)
     assert len(out) == 1
     assert calls["briefer"] == 0
-    assert calls["fetch"] == 0
+    assert calls["fetch"] == 1  # only the quick-stage scout pull (FULL reuses it); no crux searches
 
 
 def test_phase3_judges_are_forced_and_never_loop(monkeypatch, vault):

@@ -78,6 +78,7 @@ def test_stub_deep_researcher_returns_parseable_complete_payload():
             "ask": None,
             "crux_table": None,
             "known_unknowns": None,
+            "scout": None,
         },
     )
     parsed = parse_deep_researcher_json(out)
@@ -118,6 +119,7 @@ def test_stub_error_deep_researcher_carries_error_in_frontmatter(monkeypatch):
             "ask": None,
             "crux_table": None,
             "known_unknowns": None,
+            "scout": None,
         },
     )
     parsed = parse_deep_researcher_json(out)

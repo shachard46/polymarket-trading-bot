@@ -215,17 +215,21 @@ def _quick_row():
     (0.43, 0.40, 0.46, "skip:no_divergence"),
     (0.70, 0.60, 0.80, "escalate_full"),
 ])
-def test_quick_stage_logs_one_line(vault, caplog, p, low, high, expect):
+def test_quick_stage_logs_one_line(vault, fx, caplog, p, low, high, expect):
     row = _quick_row()
     vault.write_filter_log(row["market_id"], {"market_id": row["market_id"], "passed": True, "trigger": None,
                                               "confidence_multiplier": 1.0, "details": "ok", "error": None})
-    runner = lambda role, payload: deep_researcher_complete(payload, estimated_p=p, p_low=low, p_high=high)  # noqa: E731
+    runner = lambda role, payload: (  # noqa: E731
+        deep_researcher_complete(payload, estimated_p=p, p_low=low, p_high=high) if role == "deep_researcher"
+        else fx.runner(role, payload)
+    )
     with caplog.at_level(logging.INFO):
         p3_quick._quick_stage(vault, runner, row, vault.read_directives(), TODAY)
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[QUICK]")]
     assert len(lines) == 1
     assert lines[0].startswith("[QUICK] 0xabcdef12:") and f"p={p:.3f}" in lines[0]
     assert f"range={low:.3f}-{high:.3f}" in lines[0] and "q=0.420" in lines[0] and lines[0].endswith(expect)
+    assert "conf=" in lines[0] and "ev=1" in lines[0]
 
 
 def test_j2_prior_and_base_rate_are_flipped_to_yes_terms():

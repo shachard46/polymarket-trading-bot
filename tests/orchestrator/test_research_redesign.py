@@ -198,8 +198,8 @@ def test_quick_no_divergence_skips_and_is_ledgered(world, vault):
     out = phases.phase3_qualitative_pipeline(vault, runner=world.runner)
     assert out == []
     quick = world.of("deep_researcher", "quick")
-    assert len(quick) == 1 and quick[0]["research_bundle"] == []
-    assert not world.of("briefer") and not world.fetches
+    assert len(quick) == 1 and len(quick[0]["research_bundle"]) == 1 and quick[0]["scout"]
+    assert not world.of("briefer") and len(world.fetches) == 1  # only the scout pull
     (skip,) = _skips(vault, "m1")
     assert skip["reason"] == "no_divergence" and skip["research_stage"] == "quick"
     assert (skip["p"], skip["p_low"], skip["p_high"], skip["q"]) == (0.5, 0.42, 0.58, 0.5)
