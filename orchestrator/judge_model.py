@@ -55,6 +55,9 @@ def note_web(market_id: str, model: str | None, fallback: bool) -> None:
 
 def reset_web(market_id: str) -> None:
     """Forget the web round notes of a market (start of a new evidence build)."""
+    from orchestrator import claude_budget  # noqa: PLC0415
+
+    claude_budget.release(market_id)  # the next arm lookup re-checks the usage budget
     with _lock:
         _web.pop(str(market_id), None)
 
@@ -111,6 +114,10 @@ def ledger_fields(market_id: str, fallback: bool | None = None) -> dict[str, Any
     out: dict[str, Any] = {"judge_model_arm": arm_for(market_id)}
     out["provider"], out["model"] = provider_model(market_id, fallback)
     out["web_model"] = web_model(market_id)
+    from orchestrator import claude_budget  # noqa: PLC0415
+
+    if claude_budget.capped(market_id):
+        out["judge_budget_capped"] = True  # drew the sonnet arm but the claude usage budget was spent: judged by primary
     return out
 
 

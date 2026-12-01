@@ -103,7 +103,12 @@ def judge_model_arm(market_id: str) -> str:
     if u < alt:
         return JUDGE_MODEL_DEEPSEEK if _arm_key_present(config.judge_model_alt()) else JUDGE_MODEL_PRIMARY
     if u < alt + float(knobs.get("judge_share_sonnet")):
-        return JUDGE_MODEL_SONNET if _arm_key_present(config.judge_model_sonnet()) else JUDGE_MODEL_PRIMARY
+        if not _arm_key_present(config.judge_model_sonnet()):
+            return JUDGE_MODEL_PRIMARY
+        from orchestrator import claude_budget  # noqa: PLC0415
+
+        # Usage cap: over budget the sonnet draw takes primary (judge_model.ledger_fields flags it `judge_budget_capped`).
+        return JUDGE_MODEL_SONNET if claude_budget.sonnet_arm_allowed(market_id) else JUDGE_MODEL_PRIMARY
     return JUDGE_MODEL_PRIMARY
 
 
@@ -202,12 +207,14 @@ def fetch_web_rows(
     Brave path errors falls back to gemini. ``locale`` (``{"country", "language"}``, local-language queries) is passed
     to Firecrawl / Brave only.
     Sonnet-arm markets (live) first try the web_searcher under the sonnet model (:func:`_sonnet_rows`), instead of Brave.
+    ``PMBOT_WEB_BACKEND=claude`` does the same for every market; over the claude usage budget (:mod:`claude_budget`)
+    those queries use the gemini web_searcher instead.
     """
-    sonnet = _sonnet_rows(runner, market_id, queries, today)
-    if sonnet is not None:
-        _log_pages(market_id, "sonnet", sonnet)
-        return sonnet
     primary = config.web_backend()
+    sonnet = _sonnet_rows(runner, market_id, queries, today, all_markets=primary == config.WEB_BACKEND_CLAUDE)
+    if sonnet is not None:
+        _log_pages(market_id, "claude" if primary == config.WEB_BACKEND_CLAUDE else "sonnet", sonnet)
+        return sonnet
     if primary in (config.WEB_BACKEND_BRAVE, config.WEB_BACKEND_FIRECRAWL):
         rows_fn = _brave_rows if primary == config.WEB_BACKEND_BRAVE else _firecrawl_rows
         rows = rows_fn(runner, market_id, queries, today, locale) if locale else rows_fn(runner, market_id, queries, today)
@@ -238,13 +245,22 @@ def _sonnet_rows(
     market_id: str,
     queries: list[str],
     today: str,
+    all_markets: bool = False,
 ) -> list[dict[str, Any]] | None:
-    """Sonnet arm (live only): per-query ``web_searcher`` calls under the sonnet override, same filter/sanitize as gemini.
+    """Sonnet web search (live only): per-query ``web_searcher`` calls under the sonnet override, same filter/sanitize as gemini.
 
-    None = not a sonnet-arm market, or the sonnet path errored / gave no usable rows (flagged ``web_model_fallback``):
-    the caller runs the normal backend.
+    Runs for sonnet-arm markets, or for every market with ``all_markets`` (``PMBOT_WEB_BACKEND=claude``).
+    None = not such a market, the claude usage budget is spent (checked per call), or the sonnet path errored / gave no
+    usable rows (flagged ``web_model_fallback``): the caller runs the normal backend (gemini for the claude backend).
     """
-    if judge_model_arm(market_id) != JUDGE_MODEL_SONNET or config.runner_mode() != config.RUNNER_MODE_LIVE:
+    if config.runner_mode() != config.RUNNER_MODE_LIVE:
+        return None
+    if not all_markets and judge_model_arm(market_id) != JUDGE_MODEL_SONNET:
+        return None
+    from orchestrator import claude_budget  # noqa: PLC0415
+
+    if claude_budget.over_budget():
+        claude_budget.log_capped("gemini")
         return None
     from orchestrator import judge_model  # noqa: PLC0415 - judge_model imports this module
     from orchestrator.llm import routing  # noqa: PLC0415

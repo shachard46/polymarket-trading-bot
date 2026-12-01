@@ -198,6 +198,11 @@ JUDGE_MODEL_SONNET_SHARE_DEFAULT = 0.3
 CLAUDE_CODE_MAX_CONCURRENT = 2  # concurrent claude_code (subscription) calls, to protect the plan's rate limits
 SONNET_ARM_WEB_MAX_USES = 3  # web_search/web_fetch max_uses per web_searcher call in the sonnet arm
 SONNET_ARM_WEB_EFFORT = "medium"  # output_config effort for the sonnet arm's web_searcher calls
+# Usage cap on the bot's claude_code (Claude subscription) spend, as notional API USD over rolling windows (orchestrator/claude_budget.py).
+# ~25% of the owner's weekly plan. Reached -> claude web queries go to gemini and the sonnet judge arm is off (primary judges).
+# Env overrides: PMBOT_CLAUDE_WEEKLY_BUDGET_USD, PMBOT_CLAUDE_DAILY_BUDGET_USD.
+CLAUDE_WEEKLY_BUDGET_USD = 35.0
+CLAUDE_DAILY_BUDGET_USD = 10.0
 JUDGE_MODEL_ARM_SALT = "judge_model_arm"  # differs from every other arm/shadow salt so the arms are independent
 JUDGE_ARM_MODES = ("ab", "one", "two")  # JUDGE_ARM_MODE: stable per-market A/B, always one judge, always two judges
 EVIDENCE_QUALITY_TIERS = ("official", "major", "aggregator", "blog", "unknown")

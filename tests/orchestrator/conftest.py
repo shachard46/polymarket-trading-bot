@@ -93,6 +93,12 @@ def _no_brave(monkeypatch):
     monkeypatch.delenv("BRAVE_API_KEY", raising=False)
     monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
     monkeypatch.delenv("PMBOT_WEB_BACKEND", raising=False)
+    monkeypatch.delenv("PMBOT_CLAUDE_WEEKLY_BUDGET_USD", raising=False)
+    monkeypatch.delenv("PMBOT_CLAUDE_DAILY_BUDGET_USD", raising=False)
+    from orchestrator import claude_budget
+    claude_budget.reset()
+    yield
+    claude_budget.reset()
 
 
 @pytest.fixture(autouse=True)

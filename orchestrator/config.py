@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 
 from config.trading_constants import (
+    CLAUDE_DAILY_BUDGET_USD,
+    CLAUDE_WEEKLY_BUDGET_USD,
     FILTERS,
     OVERSEER_INTERVAL_SEC,
     PAPER_TRADE_MODE,
@@ -248,22 +250,28 @@ FIRECRAWL_API_KEY_ENV = "FIRECRAWL_API_KEY"
 WEB_BACKEND_BRAVE = "brave"
 WEB_BACKEND_FIRECRAWL = "firecrawl"
 WEB_BACKEND_GEMINI = "gemini"
+WEB_BACKEND_CLAUDE = "claude"  # explicit request only: every market's web search runs on the sonnet web_searcher (claude_code)
 
 
 def web_backend() -> str:
-    """``firecrawl`` | ``brave`` | ``gemini``; read at call time. Unknown values raise.
+    """``firecrawl`` | ``brave`` | ``gemini`` | ``claude``; read at call time. Unknown values raise.
+
+    ``claude`` is never a default: only ``PMBOT_WEB_BACKEND=claude`` in live mode selects it (it needs no API key here;
+    the claude_code token is checked at startup).
 
     Firecrawl / Brave need their API key and live runner mode; without them (or with ``PMBOT_WEB_BACKEND=gemini``)
     the answer is gemini, so stub runs and tests never touch the network. Unset: firecrawl key, else brave key.
     An explicit backend whose key is missing falls back to gemini.
     """
     mode = os.environ.get(WEB_BACKEND_ENV, "").strip().lower()
-    if mode not in ("", WEB_BACKEND_FIRECRAWL, WEB_BACKEND_BRAVE, WEB_BACKEND_GEMINI):
+    if mode not in ("", WEB_BACKEND_FIRECRAWL, WEB_BACKEND_BRAVE, WEB_BACKEND_GEMINI, WEB_BACKEND_CLAUDE):
         raise ValueError(
-            f"Invalid {WEB_BACKEND_ENV}={mode!r}; expected one of ['firecrawl', 'brave', 'gemini']"
+            f"Invalid {WEB_BACKEND_ENV}={mode!r}; expected one of ['firecrawl', 'brave', 'gemini', 'claude']"
         )
     if mode == WEB_BACKEND_GEMINI or runner_mode() != RUNNER_MODE_LIVE:
         return WEB_BACKEND_GEMINI
+    if mode == WEB_BACKEND_CLAUDE:
+        return WEB_BACKEND_CLAUDE
     has = {
         WEB_BACKEND_FIRECRAWL: bool(os.environ.get(FIRECRAWL_API_KEY_ENV, "").strip()),
         WEB_BACKEND_BRAVE: bool(os.environ.get(BRAVE_API_KEY_ENV, "").strip()),
@@ -271,6 +279,20 @@ def web_backend() -> str:
     if mode:
         return mode if has[mode] else WEB_BACKEND_GEMINI
     return next((b for b in (WEB_BACKEND_FIRECRAWL, WEB_BACKEND_BRAVE) if has[b]), WEB_BACKEND_GEMINI)
+
+
+CLAUDE_WEEKLY_BUDGET_ENV = "PMBOT_CLAUDE_WEEKLY_BUDGET_USD"
+CLAUDE_DAILY_BUDGET_ENV = "PMBOT_CLAUDE_DAILY_BUDGET_USD"
+
+
+def claude_weekly_budget_usd() -> float:
+    """Rolling-7-day cap on the bot's claude_code notional spend (USD); invalid env falls back to the default."""
+    return _float_env(CLAUDE_WEEKLY_BUDGET_ENV, CLAUDE_WEEKLY_BUDGET_USD)
+
+
+def claude_daily_budget_usd() -> float:
+    """Rolling-24-hour cap on the bot's claude_code notional spend (USD); invalid env falls back to the default."""
+    return _float_env(CLAUDE_DAILY_BUDGET_ENV, CLAUDE_DAILY_BUDGET_USD)
 
 
 OVERSEER_MIN_NEW_RESOLVED_ENV = "OVERSEER_MIN_NEW_RESOLVED"
@@ -399,6 +421,11 @@ __all__ = [
     "BRAVE_API_KEY_ENV",
     "FIRECRAWL_API_KEY_ENV",
     "WEB_BACKEND_FIRECRAWL",
+    "WEB_BACKEND_CLAUDE",
+    "CLAUDE_WEEKLY_BUDGET_ENV",
+    "CLAUDE_DAILY_BUDGET_ENV",
+    "claude_weekly_budget_usd",
+    "claude_daily_budget_usd",
     "web_backend",
     "RESEARCH_WORKERS_ENV",
     "RESEARCH_TICK_BUDGET_ENV",
